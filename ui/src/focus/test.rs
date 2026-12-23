@@ -261,6 +261,22 @@ fn expect_move(evt: FocusEvent) -> Result<(), String> {
     }
 }
 
+///
+/// Checks that evt is a drop event for the specified program and control
+///
+fn expect_drop(evt: FocusEvent, program: SubProgramId, control: Option<ControlId>) -> Result<(), String> {
+    match evt {
+        FocusEvent::Pointer(FocusPointerEvent::Drop(drop_program, drop_control))
+            if drop_program == program && drop_control == control => {
+                Ok(())
+            },
+
+        other => {
+            Err(format!("Expected a drop on '{:?}' with a '{:?}' control ID, got {:?}", program, control, other))
+        },
+    }
+}
+
 #[test]
 fn mouse_click_in_region() {
     use flo_curves::arc::*;
@@ -325,6 +341,7 @@ fn mouse_click_in_region() {
         .send_message(Focus::Event(DrawEvent::Pointer(PointerAction::Move, PointerId(0), in_program2_path_button_down.clone())))
         .expect_message(move |SubProgram1(evt): SubProgram1| expect_move(evt))
         .send_message(Focus::Event(DrawEvent::Pointer(PointerAction::ButtonUp, PointerId(0), in_program2_path.clone())))
+        .expect_message(move |SubProgram1(evt): SubProgram1| expect_drop(evt, program2, None))
         .expect_message(move |SubProgram1(evt): SubProgram1| expect_buttonup(evt))
 
         // Moves should get sent to whichever program they're over
@@ -418,6 +435,7 @@ fn mouse_click_in_control_region() {
         .send_message(Focus::Event(DrawEvent::Pointer(PointerAction::Move, PointerId(0), in_program2_path_button_down.clone())))
         .expect_message(move |SubProgram1(evt): SubProgram1| expect_move(evt))
         .send_message(Focus::Event(DrawEvent::Pointer(PointerAction::ButtonUp, PointerId(0), in_program2_path.clone())))
+        .expect_message(move |SubProgram1(evt): SubProgram1| expect_drop(evt, program1, Some(control2)))
         .expect_message(move |SubProgram1(evt): SubProgram1| expect_buttonup(evt))
 
         // Moves should get sent to whichever program they're over
