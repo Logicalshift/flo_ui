@@ -68,7 +68,7 @@ pub enum FocusWindowEvent {
     Closed,
 }
 
-fn setup_focus_events(init_context: &impl SceneInitialisationContext) {
+fn setup_focus_events(init_context: &mut impl InitialisationContext) {
     // Convert the specific events to the 'general' event type so programs can receive all the events if they need to
     init_context.connect_programs(StreamSource::Filtered(FilterHandle::conversion_filter::<FocusPointerEvent, FocusEvent>()), (), StreamId::with_message_type::<FocusPointerEvent>()).unwrap();
     init_context.connect_programs(StreamSource::Filtered(FilterHandle::conversion_filter::<FocusKeyboardEvent, FocusEvent>()), (), StreamId::with_message_type::<FocusKeyboardEvent>()).unwrap();
@@ -103,25 +103,25 @@ impl FocusKeyboardEvent {
 }
 
 impl SceneMessage for FocusEvent {
-    fn initialise(init_context: &impl SceneInitialisationContext) {
+    fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
 }
 
 impl SceneMessage for FocusPointerEvent {
-    fn initialise(init_context: &impl SceneInitialisationContext) {
+    fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
 }
 
 impl SceneMessage for FocusKeyboardEvent {
-    fn initialise(init_context: &impl SceneInitialisationContext) {
+    fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
 }
 
 impl SceneMessage for FocusWindowEvent {
-    fn initialise(init_context: &impl SceneInitialisationContext) {
+    fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
 }

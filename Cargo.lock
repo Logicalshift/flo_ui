@@ -1100,7 +1100,7 @@ checksum = "850cff252418298aac6a91d359aac10cb22abbaed32e4fac94ec3b145468ff14"
 [[package]]
 name = "flo_scene"
 version = "0.3.0"
-source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#3a1b343991f5c0defbac9f707a53ea952b811cbc"
+source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#95fffdbdc09c6e1bd422c555c7c15cb9ccf37b5b"
 dependencies = [
  "flo_scene_guest",
  "flo_scene_messages",
@@ -1116,7 +1116,7 @@ dependencies = [
 [[package]]
 name = "flo_scene_binding"
 version = "0.3.0"
-source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#3a1b343991f5c0defbac9f707a53ea952b811cbc"
+source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#95fffdbdc09c6e1bd422c555c7c15cb9ccf37b5b"
 dependencies = [
  "flo_binding",
  "flo_scene",
@@ -1127,7 +1127,7 @@ dependencies = [
 [[package]]
 name = "flo_scene_guest"
 version = "0.3.0"
-source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#3a1b343991f5c0defbac9f707a53ea952b811cbc"
+source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#95fffdbdc09c6e1bd422c555c7c15cb9ccf37b5b"
 dependencies = [
  "flo_scene_messages",
  "futures",
@@ -1141,7 +1141,7 @@ dependencies = [
 [[package]]
 name = "flo_scene_messages"
 version = "0.3.0"
-source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#3a1b343991f5c0defbac9f707a53ea952b811cbc"
+source = "git+https://github.com/Logicalshift/flo_scene?branch=v0.3#95fffdbdc09c6e1bd422c555c7c15cb9ccf37b5b"
 dependencies = [
  "futures",
  "postcard",

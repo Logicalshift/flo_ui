@@ -4,7 +4,7 @@ use crate::util::*;
 use crate::focus::*;
 
 use flo_scene::*;
-use flo_scene::programs::*;
+use flo_scene::messages::*;
 use flo_draw::*;
 
 use futures::prelude::*;
@@ -71,13 +71,13 @@ impl SceneMessage for Focus {
         subprogram_focus().into()
     }
 
-    fn initialise(init_context: &impl SceneInitialisationContext) {
+    fn initialise(init_context: &mut impl InitialisationContext) {
         // Set up filters for the focus events/updates
         init_context.connect_programs(StreamSource::Filtered(FilterHandle::for_filter(|scene_updates| scene_updates.map(|update| Focus::Update(update)))), (), StreamId::with_message_type::<SceneUpdate>()).ok();
         init_context.connect_programs(StreamSource::Filtered(FilterHandle::for_filter(|draw_events| draw_events.map(|event| Focus::Event(event)))), (), StreamId::with_message_type::<DrawEvent>()).ok();
 
-        // Create the standard focus subprogram when a message is sent for the first tiem
-        init_context.add_subprogram(subprogram_focus(), focus, 20);
+        // Create the standard focus subprogram when a message is sent for the first time
+        init_context.add_subprogram(subprogram_focus(), focus, 20).ok();
 
         // This is the default target for focus messages to this scene
         init_context.connect_programs((), subprogram_focus(), StreamId::with_message_type::<Focus>()).ok();
