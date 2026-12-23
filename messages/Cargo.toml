@@ -9,7 +9,11 @@ description = "User interface components built for flo_draw/flo_scene"
 
 [dependencies]
 flo_scene_messages  = "0.3"
+flo_canvas          = "0.4"
+flo_canvas_events   = "0.4"
+flo_curves          = "0.8"
 
+futures             = "0.3"
 serde               = { version = "1.0", features = [ "derive" ] }
 postcard            = "1.1"
 uuid                = { version = "1.0", features = [ "v4", "serde" ] }

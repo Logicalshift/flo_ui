@@ -1194,7 +1194,11 @@ dependencies = [
 name = "flo_ui_messages"
 version = "0.3.0"
 dependencies = [
+ "flo_canvas",
+ "flo_canvas_events",
+ "flo_curves",
  "flo_scene_messages",
+ "futures",
  "postcard",
  "serde",
  "uuid",
