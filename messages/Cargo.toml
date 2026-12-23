@@ -1,0 +1,15 @@
+[package]
+name        = "flo_ui_messages"
+version     = "0.3.0"
+edition     = "2024"
+authors     = ["Andrew Hunter"]
+license     = "Apache-2.0"
+repository  = "https://github.com/Logicalshift/flo_ui"
+description = "User interface components built for flo_draw/flo_scene"
+
+[dependencies]
+flo_scene_messages  = "0.3"
+
+serde               = { version = "1.0", features = [ "derive" ] }
+postcard            = "1.1"
+uuid                = { version = "1.0", features = [ "v4", "serde" ] }
