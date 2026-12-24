@@ -75,7 +75,8 @@ impl SceneMessage for Focus {
         init_context.connect_programs(StreamSource::Filtered(FilterHandle::for_filter(|draw_events| draw_events.map(|event| Focus::Event(event)))), (), StreamId::with_message_type::<DrawEvent>()).ok();
 
         // Every scene has a default focus subprogram - generally representing the main document window, so we expect to
-        // have an architecture where there's one scene per window in most cases. This has to be started separately.
+        // have an architecture where there's one scene per window in most cases. This has to be started separately, typically
+        // by using Scene::with_ui() or scene.start_ui()
         init_context.connect_programs((), subprogram_focus(), StreamId::with_message_type::<Focus>()).ok();
     }
 }
