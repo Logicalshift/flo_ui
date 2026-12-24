@@ -1184,6 +1184,7 @@ dependencies = [
  "flo_scene_binding",
  "flo_scene_guest",
  "flo_stream",
+ "flo_ui_messages",
  "futures",
  "postcard",
  "serde",
