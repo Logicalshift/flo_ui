@@ -10,6 +10,11 @@ pub mod focus;
 /// The Dialog subprogram displays dialogs that the user can interact with in various ways
 pub mod dialog;
 
+/// The UiExt trait starts up the UI subprograms in a scene
+pub mod ui_ext;
+
+pub use ui_ext::*;
+
 /// flo_draw provides basic window rendering and event handling
 pub use flo_draw            as draw;
 
