@@ -1,6 +1,6 @@
 use crate::focus::*;
-use crate::subprograms::*;
 
+use flo_ui_messages::focus::*;
 use flo_scene::*;
 
 use std::sync::*;

@@ -15,6 +15,9 @@ pub mod ui_ext;
 
 pub use ui_ext::*;
 
+/// The messages that can be sent to the scene
+pub use flo_ui_messages::prelude as messages;
+
 /// flo_draw provides basic window rendering and event handling
 pub use flo_draw            as draw;
 

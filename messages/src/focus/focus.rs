@@ -2,8 +2,8 @@ use super::control_id::*;
 use super::region_id::*;
 use crate::shapes::*;
 
-use flo_canvas_events::*;
 use flo_scene_messages::prelude::*;
+use flo_canvas_events::*;
 
 use futures::prelude::*;
 use serde::*;

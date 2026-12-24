@@ -1,9 +1,11 @@
 use flo_scene::*;
+use flo_ui::ui_ext::*;
 use flo_ui::util::*;
 use flo_ui::draw::*;
 use flo_ui::canvas::*;
 use flo_ui::dialog::pie::*;
 use flo_ui::subprograms::*;
+use flo_ui::messages::*;
 
 use futures::prelude::*;
 
@@ -13,6 +15,9 @@ fn main() {
     with_2d_graphics(|| {
         // Create a window scene
         let window = create_window_scene(WindowProperties::new("Pie dialog"));
+
+        // Start the UI subprograms (this starts the focus program that routes events to the dialog)
+        window.start_ui();
 
         // Run a pie dialog subprogram
         let pie_program = SubProgramId::new();

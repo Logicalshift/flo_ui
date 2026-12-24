@@ -1,4 +1,6 @@
+use crate::messages::*;
 use crate::subprograms::*;
+use crate::ui_ext::*;
 use crate::util::*;
 
 use flo_scene::*;
@@ -38,6 +40,7 @@ fn expect_unfocus(evt: FocusEvent, control: ControlId, control_num: usize) -> Re
 fn focus_following_control() {
     let test_program    = SubProgramId::called("focus_following_control");
     let scene           = Scene::default();
+    scene.start_ui();
 
     let control_1       = ControlId::new();
     let control_2       = ControlId::new();
@@ -72,6 +75,7 @@ fn focus_following_control() {
 fn focus_previous_control() {
     let test_program    = SubProgramId::called("focus_following_control");
     let scene           = Scene::default();
+    scene.start_ui();
 
     let control_1       = ControlId::new();
     let control_2       = ControlId::new();
@@ -106,6 +110,7 @@ fn focus_previous_control() {
 fn focus_previous_control_makes_loop() {
     let test_program    = SubProgramId::called("focus_following_control");
     let scene           = Scene::default();
+    scene.start_ui();
 
     let control_1       = ControlId::new();
     let control_2       = ControlId::new();
@@ -143,6 +148,7 @@ fn focus_previous_control_makes_loop() {
 fn focus_following_control_makes_loop() {
     let test_program    = SubProgramId::called("focus_following_control");
     let scene           = Scene::default();
+    scene.start_ui();
 
     let control_1       = ControlId::new();
     let control_2       = ControlId::new();
@@ -283,6 +289,7 @@ fn mouse_click_in_region() {
 
     let test_program    = SubProgramId::called("focus_following_control");
     let scene           = Scene::default();
+    scene.start_ui();
 
     // Couple of subprograms
     #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -374,6 +381,7 @@ fn mouse_click_in_control_region() {
 
     let test_program    = SubProgramId::called("focus_following_control");
     let scene           = Scene::default();
+    scene.start_ui();
 
     // Couple of subprograms
     #[derive(Serialize, Deserialize, Debug, Clone)]
