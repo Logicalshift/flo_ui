@@ -17,7 +17,7 @@ use futures::prelude::*;
 use serde::*;
 
 use std::f64;
-use std::collections::*;
+use std::collections::{HashMap};
 use std::sync::*;
 
 ///
