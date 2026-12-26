@@ -1,4 +1,5 @@
 use super::layout_area::*;
+use super::control_state::*;
 
 use crate::focus::*;
 use crate::shapes::*;
@@ -16,10 +17,13 @@ pub enum UiControl {
     Event(FocusEvent),
 
     /// Request that the control perform layout, with the given area as a hint
-    StartLayout(LayoutArea),
+    StartLayout(ControlId, LayoutArea),
 
     /// Indicates the final rectangle that has been allocated to the control
-    FinishLayout(UiRect),
+    FinishLayout(ControlId, UiRect),
+
+    /// Updates the state of the control
+    UpdateState(ControlId, Vec<UiControlState>),
 }
 
 impl SceneMessage for UiControl {
