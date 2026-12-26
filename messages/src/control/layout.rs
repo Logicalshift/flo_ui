@@ -16,8 +16,12 @@ pub enum UiControlLayout {
     /// The minimum size that the control wants to lay itself out in
     ///
     /// This is normally sent as a response to a `StartLayout` request, but can be also be sent at any time
-    /// if the control needs to change its size.
+    /// if the control needs to change its size (layouts wait for the scene to become idle before they act,
+    /// so controls can send multiple sizing events)
     MinimumSize(ControlId, UiSize),
+
+    /// The control is hidden and won't render and should be excluded from the layout
+    Hidden(ControlId),
 }
 
 impl SceneMessage for UiControlLayout {
