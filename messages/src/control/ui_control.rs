@@ -32,7 +32,8 @@ pub enum UiControl {
     StartLayout(LayoutArea),
 
     /// Indicates the final rectangle that has been allocated to the control (which may be larger or smaller
-    /// than the requested minimum size)
+    /// than the requested minimum size). The rectangle can be 'None' if the layout has entirely excluded
+    /// the control.
     ///
     /// Layout program might send state updates before this is generated, in particular to indicate the
     /// UiControlVisibleArea when the control layout is itself clipped.
@@ -41,7 +42,7 @@ pub enum UiControl {
     /// areas. This is the area allocated to the control in the layout: they can choose to draw or create
     /// focus regions outside of this rectangle if they consider it necessary (in general controls should
     /// try to clip themselves to this region, though)
-    FinishLayout(UiRect),
+    FinishLayout(Option<UiRect>),
 
     /// Updates the state of the control in this subprogram
     UpdateState(Vec<UiControlState>),
