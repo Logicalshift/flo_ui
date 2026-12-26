@@ -19,3 +19,10 @@ pub enum UiControlLayout {
     /// if the control needs to change its size.
     MinimumSize(ControlId, UiSize),
 }
+
+impl SceneMessage for UiControlLayout {
+    #[inline]
+    fn message_type_name() -> String {
+        "flo_ui::UiControlLayout".into()
+    }
+}
