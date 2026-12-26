@@ -1,9 +1,15 @@
+use flo_scene_messages::prelude::*;
+
 use serde::*;
 
 use std::borrow::*;
 
 ///
 /// Values that can be used to represent the various parts of the state of a control
+///
+/// This is sent as a message when a control's state changes to enable other programs to track a control's current status.
+/// Value changes are sent as UiControlValue messages only, but will convert to UiControlState messages via a filter that's
+/// installed by default.
 ///
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum UiControlState {
@@ -56,6 +62,8 @@ pub enum UiControlInteractablity {
 /// Controls generally have a specific type of data they can display (eg, text boxes can display strings). When they're
 /// assigned a value that they can't display, they use a default value instead.
 ///
+/// Sent as a message when a control's value changes
+///
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum UiControlValue {
     /// Control has no value
@@ -78,4 +86,31 @@ pub enum UiControlValue {
 
     /// Control has a floating-point numeric value
     Float(f64),
+}
+
+impl SceneMessage for UiControlState {
+    fn message_type_name() -> String { "flo_ui::UiControlState".into() }
+
+    fn initialise(context: &mut impl InitialisationContext) {
+        // Control state updates are ignored by default unless connected
+        context.connect_programs((), StreamTarget::None, StreamId::with_message_type::<UiControlState>()).unwrap();
+
+        // Convert values to the state type so programs that only deal with state can receive value updates
+        context.connect_programs(
+            StreamSource::Filtered(FilterHandle::conversion_filter::<UiControlValue, UiControlState>()),
+            (),
+            StreamId::with_message_type::<UiControlValue>(),
+        ).unwrap();
+    }
+}
+
+impl SceneMessage for UiControlValue {
+    fn message_type_name() -> String { "flo_ui::UiControlValue".into() }
+}
+
+impl From<UiControlValue> for UiControlState {
+    #[inline]
+    fn from(value: UiControlValue) -> Self {
+        UiControlState::Value(value)
+    }
 }
