@@ -23,14 +23,14 @@ pub enum UiControl {
 
     /// Request that the control perform layout, with the given area as a hint
     ///
-    /// Control is expected to send one UiControlLayout::MinimumSize message per 'StartLayout' request to
-    /// indicate what size it wants. Controls can optionally use the LayoutArea argument to tune how they pick
-    /// a minimum size (eg, a text control can pick a height according to the minimum width)
+    /// Program ID is the owner of the control. The control responds with at least one UiControlLayout message
+    /// to indicate its requirements from the layout program, which will respond with a FinishLayout once the
+    /// scene has become idle.
     ///
     /// Layout programs are generally told which controls they own when they start up (or sometimes dynamically)
     /// and which subprograms own them: this request is sent to these controls any time they need to perform
     /// layout.
-    StartLayout(ControlId, LayoutArea),
+    StartLayout(LayoutArea),
 
     /// Indicates the final rectangle that has been allocated to the control (which may be larger or smaller
     /// than the requested minimum size)
@@ -42,7 +42,7 @@ pub enum UiControl {
     /// areas. This is the area allocated to the control in the layout: they can choose to draw or create
     /// focus regions outside of this rectangle if they consider it necessary (in general controls should
     /// try to clip themselves to this region, though)
-    FinishLayout(ControlId, UiRect),
+    FinishLayout(UiRect),
 
     /// Updates the state of the control in this subprogram
     UpdateState(Vec<UiControlState>),
