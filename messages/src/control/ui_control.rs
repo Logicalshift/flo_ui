@@ -9,7 +9,12 @@ use flo_scene_messages::prelude::*;
 use serde::*;
 
 ///
-/// Messages sent to a UI control
+/// Messages sent to a UI control subprogram
+///
+/// A subprogram might manage multiple controls, so ControlIds are specified here. Typically this is
+/// to simplify implementation (eg, a checkbox might re-use the implementation of a label): note that
+/// UiControlState and UiControlValue messages do not specify the control ID they originate from so
+/// externally subprograms generally indicate only represent a single element.
 ///
 #[derive(Clone, Serialize, Deserialize)]
 pub enum UiControl {
@@ -17,9 +22,22 @@ pub enum UiControl {
     Event(FocusEvent),
 
     /// Request that the control perform layout, with the given area as a hint
+    ///
+    /// Control is expected to send one UiControlLayout::MinimumSize message per 'StartLayout' request to
+    /// indicate what size it wants. Controls can optionally use the LayoutArea argument to tune how they pick
+    /// a minimum size (eg, a text control can pick a height according to the minimum width)
     StartLayout(ControlId, LayoutArea),
 
-    /// Indicates the final rectangle that has been allocated to the control
+    /// Indicates the final rectangle that has been allocated to the control (which may be larger or smaller
+    /// than the requested minimum size)
+    ///
+    /// Layout program might send state updates before this is generated, in particular to indicate the
+    /// UiControlVisibleArea when the control layout is itself clipped.
+    ///
+    /// Controls must have a final layout area before they will send drawing messages or request focus 
+    /// areas. This is the area allocated to the control in the layout: they can choose to draw or create
+    /// focus regions outside of this rectangle if they consider it necessary (in general controls should
+    /// try to clip themselves to this region, though)
     FinishLayout(ControlId, UiRect),
 
     /// Updates the state of the control

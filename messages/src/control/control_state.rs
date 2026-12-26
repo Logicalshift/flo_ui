@@ -1,3 +1,5 @@
+use crate::shapes::*;
+
 use flo_scene_messages::prelude::*;
 
 use serde::*;
@@ -39,6 +41,23 @@ pub enum UiControlVisibility {
 
     /// Control sets its size to 0 and does not display any content
     Hidden,
+}
+
+///
+/// The visible area of the control, used for controls that might be scrolled or clipped
+///
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum UiControlVisibleArea {
+    /// The control should render everything (this is the default)
+    All,
+
+    /// The control doesn't need to render anything as it's not visible any more
+    None,
+
+    /// Only the specified portion of the control is visible
+    ///
+    /// Coordinate scheme is the same as supplied to UiControl::FinishLayout
+    Clipped(UiRect),
 }
 
 ///
