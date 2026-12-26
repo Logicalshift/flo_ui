@@ -44,8 +44,8 @@ pub enum UiControl {
     /// try to clip themselves to this region, though)
     FinishLayout(ControlId, UiRect),
 
-    /// Updates the state of the control
-    UpdateState(ControlId, Vec<UiControlState>),
+    /// Updates the state of the control in this subprogram
+    UpdateState(Vec<UiControlState>),
 }
 
 impl SceneMessage for UiControl {
