@@ -21,6 +21,9 @@ pub enum UiControlState {
     /// Whether or not the control is interactable
     Interactability(UiControlInteractablity),
 
+    /// The visible area of the control
+    VisibleArea(UiControlVisibleArea),
+
     /// The value assigned to the control
     Value(UiControlValue),
 }
