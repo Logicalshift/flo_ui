@@ -1,7 +1,9 @@
+use super::ui_path::*;
 use super::ui_point::*;
 use super::ui_size::*;
 
 use flo_curves::geo::*;
+use flo_curves::bezier::path::*;
 
 use serde::*;
 
@@ -78,6 +80,43 @@ impl UiRect {
     pub fn offset(&self, offset: UiPoint) -> UiRect {
         UiRect(self.0 + offset, self.1)
     }
+
+    ///
+    /// Returns a path that traces the outline of this rectangle
+    ///
+    /// The path consists of four straight line segments (represented as bezier curves with
+    /// control points at the 1/3 and 2/3 points along each edge), running clockwise from
+    /// the top-left corner and closing back at the start.
+    ///
+    pub fn to_path(&self) -> UiPath {
+        let origin  = self.0;
+        let size    = self.1;
+
+        // The four corners of the rectangle
+        let top_left        = origin;
+        let top_right       = UiPoint(origin.0 + size.0, origin.1);
+        let bottom_right    = UiPoint(origin.0 + size.0, origin.1 + size.1);
+        let bottom_left     = UiPoint(origin.0, origin.1 + size.1);
+
+        // Represents a straight line as a bezier curve, with the control points
+        // placed at the 1/3 and 2/3 points along the line
+        let line = |start: UiPoint, end: UiPoint| {
+            let delta = end - start;
+
+            (
+                start + delta*(1.0/3.0),
+                start + delta*(2.0/3.0),
+                end,
+            )
+        };
+
+        UiPath::from_points(top_left, [
+            line(top_left, top_right),
+            line(top_right, bottom_right),
+            line(bottom_right, bottom_left),
+            line(bottom_left, top_left),
+        ])
+    }
 }
 
 impl Geo for UiRect {
@@ -137,6 +176,7 @@ impl From<Bounds<UiPoint>> for UiRect {
 #[cfg(test)]
 mod test {
     use super::*;
+    use flo_curves::bezier::path::*;
 
     #[test]
     fn test_bounding_box() {
@@ -187,5 +227,51 @@ mod test {
         let transformed = transform_bounding_box_axis_aligned(&rect, &|p| p * 2.0);
         assert_eq!(transformed.min(), UiPoint(20.0, 40.0));
         assert_eq!(transformed.max(), UiPoint(220.0, 140.0));
+    }
+
+    #[test]
+    fn test_to_path() {
+        let rect = UiRect(UiPoint(10.0, 20.0), UiSize(100.0, 50.0));
+        let path = rect.to_path();
+
+        // The path starts at the top-left corner
+        assert_eq!(path.start_point(), UiPoint(10.0, 20.0));
+
+        // Four straight line segments
+        let points: Vec<_> = path.points().collect();
+        assert_eq!(points.len(), 4);
+
+        // Helper matching the way to_path() computes control points
+        let line = |start: UiPoint, end: UiPoint| {
+            let delta = end - start;
+
+            (
+                start + delta*(1.0/3.0),
+                start + delta*(2.0/3.0),
+                end,
+            )
+        };
+
+        let top_left      = UiPoint(10.0, 20.0);
+        let top_right     = UiPoint(110.0, 20.0);
+        let bottom_right  = UiPoint(110.0, 70.0);
+        let bottom_left   = UiPoint(10.0, 70.0);
+
+        // Top edge
+        assert_eq!(points[0], line(top_left, top_right));
+
+        // Right edge
+        assert_eq!(points[1], line(top_right, bottom_right));
+
+        // Bottom edge
+        assert_eq!(points[2], line(bottom_right, bottom_left));
+
+        // Left edge (closing back at the start)
+        assert_eq!(points[3], line(bottom_left, top_left));
+
+        // The path's bounding box matches the rectangle
+        let bounds: Bounds<UiPoint> = path.bounding_box();
+        assert_eq!(bounds.min(), UiPoint(10.0, 20.0));
+        assert_eq!(bounds.max(), UiPoint(110.0, 70.0));
     }
 }
