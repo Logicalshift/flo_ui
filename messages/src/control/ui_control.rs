@@ -22,9 +22,10 @@ pub enum UiControl {
 
     /// Request that the control perform layout, with the given area as a hint
     ///
-    /// Program ID is the owner of the control. The control responds with at least one UiControlLayout message
+    /// The control responds to thiswith at least one UiControlLayout message
     /// to indicate its requirements from the layout program, which will respond with a FinishLayout once the
-    /// scene has become idle.
+    /// scene has become idle. Controls should send these requests as soon as possible using their current state
+    /// (ie, they must not wait for the scene to become idle as they will generally do for state updates)
     ///
     /// Layout programs are generally told which controls they own when they start up (or sometimes dynamically)
     /// and which subprograms own them: this request is sent to these controls any time they need to perform
@@ -33,7 +34,7 @@ pub enum UiControl {
 
     /// Indicates the final rectangle that has been allocated to the control (which may be larger or smaller
     /// than the requested minimum size). The rectangle can be 'None' if the layout has entirely excluded
-    /// the control.
+    /// the control. Can be resent when the layout for this control changes.
     ///
     /// Layout program might send state updates before this is generated, in particular to indicate the
     /// UiControlVisibleArea when the control layout is itself clipped.
@@ -42,6 +43,9 @@ pub enum UiControl {
     /// areas. This is the area allocated to the control in the layout: they can choose to draw or create
     /// focus regions outside of this rectangle if they consider it necessary (in general controls should
     /// try to clip themselves to this region, though)
+    ///
+    /// When 'None' is passed in here, the control must release any regions it has and should stop sending
+    /// draw messages.
     FinishLayout(Option<UiRect>),
 
     /// Updates the state of the control in this subprogram
