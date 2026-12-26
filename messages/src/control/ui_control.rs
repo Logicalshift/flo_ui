@@ -12,8 +12,8 @@ use serde::*;
 ///
 #[derive(Clone, Serialize, Deserialize)]
 pub enum UiControl {
-    // /// Events indicating the user has interacted with the control
-    // Event(FocusEvent),
+    /// Events indicating the user has interacted with the control
+    Event(FocusEvent),
 
     /// Request that the control perform layout, with the given area as a hint
     StartLayout(LayoutArea),
