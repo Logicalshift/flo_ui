@@ -11,10 +11,9 @@ use serde::*;
 ///
 /// Messages sent to a UI control subprogram
 ///
-/// A subprogram might manage multiple controls, so ControlIds are specified here. Typically this is
-/// to simplify implementation (eg, a checkbox might re-use the implementation of a label): note that
-/// UiControlState and UiControlValue messages do not specify the control ID they originate from so
-/// externally subprograms generally indicate only represent a single element.
+/// Each subprogram represents a single control from the layout programs perspective (so lays itself out
+/// in a single rectangle). ControlIds may be used with the Focus program if a control consists of several
+/// subcomponents (however, these are not visible from the perspective of the layout program)
 ///
 #[derive(Clone, Serialize, Deserialize)]
 pub enum UiControl {
