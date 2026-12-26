@@ -28,6 +28,56 @@ impl SceneMessage for UiControl {
     }
 
     fn initialise(context: &mut impl InitialisationContext) {
-        
+        context.connect_programs(
+            StreamSource::Filtered(FilterHandle::conversion_filter::<FocusEvent, UiControl>()),
+            (),
+            StreamId::with_message_type::<FocusEvent>(),
+        ).unwrap();
+
+        context.connect_programs(
+            StreamSource::Filtered(FilterHandle::conversion_filter::<FocusPointerEvent, UiControl>()),
+            (),
+            StreamId::with_message_type::<FocusPointerEvent>(),
+        ).unwrap();
+
+        context.connect_programs(
+            StreamSource::Filtered(FilterHandle::conversion_filter::<FocusKeyboardEvent, UiControl>()),
+            (),
+            StreamId::with_message_type::<FocusKeyboardEvent>(),
+        ).unwrap();
+
+        context.connect_programs(
+            StreamSource::Filtered(FilterHandle::conversion_filter::<FocusWindowEvent, UiControl>()),
+            (),
+            StreamId::with_message_type::<FocusWindowEvent>(),
+        ).unwrap();
+    }
+}
+
+impl Into<UiControl> for FocusEvent {
+    #[inline]
+    fn into(self) -> UiControl {
+        UiControl::Event(self)
+    }
+}
+
+impl Into<UiControl> for FocusPointerEvent {
+    #[inline]
+    fn into(self) -> UiControl {
+        UiControl::Event(FocusEvent::Pointer(self))
+    }
+}
+
+impl Into<UiControl> for FocusKeyboardEvent {
+    #[inline]
+    fn into(self) -> UiControl {
+        UiControl::Event(FocusEvent::Keyboard(self))
+    }
+}
+
+impl Into<UiControl> for FocusWindowEvent {
+    #[inline]
+    fn into(self) -> UiControl {
+        UiControl::Event(FocusEvent::Window(self))
     }
 }
