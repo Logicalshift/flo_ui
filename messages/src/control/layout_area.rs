@@ -15,4 +15,7 @@ pub enum LayoutArea {
 
     /// Control should try to limit itself to the specified maximum height
     MaximumHeight(f64),
+
+    /// Control should try to fit itself into a specific region
+    Maximum(UiSize),
 }
