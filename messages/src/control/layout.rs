@@ -8,11 +8,14 @@ use serde::*;
 ///
 /// Messages sent by a control relating to their layout
 ///
+/// Control subprograms send these messages to the 'Any' target: layout subprograms will tell SceneControl where
+/// each control subprogram's messages should be delivered.
+///
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum UiControlLayout {
-    /// A new control has been introduced and wants to be part of the layout
-    RequestLayout(SubProgramId, ControlId),
-
     /// The minimum size that the control wants to lay itself out in
+    ///
+    /// This is normally sent as a response to a `StartLayout` request, but can be also be sent at any time
+    /// if the control needs to change its size.
     MinimumSize(ControlId, UiSize),
 }

@@ -26,6 +26,10 @@ pub enum UiControl {
     /// Control is expected to send one UiControlLayout::MinimumSize message per 'StartLayout' request to
     /// indicate what size it wants. Controls can optionally use the LayoutArea argument to tune how they pick
     /// a minimum size (eg, a text control can pick a height according to the minimum width)
+    ///
+    /// Layout programs are generally told which controls they own when they start up (or sometimes dynamically)
+    /// and which subprograms own them: this request is sent to these controls any time they need to perform
+    /// layout.
     StartLayout(ControlId, LayoutArea),
 
     /// Indicates the final rectangle that has been allocated to the control (which may be larger or smaller
