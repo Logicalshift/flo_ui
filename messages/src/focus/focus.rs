@@ -65,6 +65,8 @@ pub enum Focus {
 }
 
 impl SceneMessage for Focus {
+    fn message_type_name() -> String { "flo_ui::Focus".into() }
+
     fn default_target() -> StreamTarget {
         subprogram_focus().into()
     }

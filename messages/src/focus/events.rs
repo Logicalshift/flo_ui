@@ -103,24 +103,32 @@ impl FocusKeyboardEvent {
 }
 
 impl SceneMessage for FocusEvent {
+    fn message_type_name() -> String { "flo_ui::FocusEvent".into() }
+
     fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
 }
 
 impl SceneMessage for FocusPointerEvent {
+    fn message_type_name() -> String { "flo_ui::FocusPointerEvent".into() }
+
     fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
 }
 
 impl SceneMessage for FocusKeyboardEvent {
+    fn message_type_name() -> String { "flo_ui::FocusKeyboardEvent".into() }
+
     fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
 }
 
 impl SceneMessage for FocusWindowEvent {
+    fn message_type_name() -> String { "flo_ui::FocusWindowEvent".into() }
+
     fn initialise(init_context: &mut impl InitialisationContext) {
         setup_focus_events(init_context);
     }
