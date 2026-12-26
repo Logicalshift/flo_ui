@@ -20,7 +20,8 @@ pub enum UiControlLayout {
     /// so controls can send multiple sizing events)
     MinimumSize(SubProgramId, UiSize),
 
-    /// The control is hidden and won't render and should be excluded from the layout
+    /// The control is hidden. Indicates to the layout program that this control has a minimum size of 0,
+    /// and that the control itself doesn't care what its bounding box is.
     Hidden(SubProgramId),
 }
 
