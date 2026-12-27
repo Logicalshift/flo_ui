@@ -13,6 +13,9 @@ pub mod dialog;
 /// Provides structures that define the common controls
 pub mod control_definitions;
 
+/// Implementations of the controls for the main focus program/flo_draw
+pub mod controls;
+
 /// The UiExt trait starts up the UI subprograms in a scene
 pub mod ui_ext;
 
