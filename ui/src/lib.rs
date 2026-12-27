@@ -4,6 +4,9 @@ pub mod subprograms;
 /// Common utilties, like a way to describe paths used by the user interface
 pub mod util;
 
+/// Provides rendering support for rich text ropes
+pub mod rich_text;
+
 /// The Focus subprogram handles directing mouse and keyboard input to the appropriate owning subprogram
 pub mod focus;
 
