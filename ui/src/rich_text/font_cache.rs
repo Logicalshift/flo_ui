@@ -17,6 +17,9 @@ pub struct RichTextFontCache {
 
     /// Freed up font IDs that can be re-used
     available_ids: Vec<FontId>,
+
+    /// Drawing actions required to load the fonts (must be performed before rendering any text that relies on this cache, emptied after these actions are performed)
+    pending_setup: Vec<Draw>,
 }
 
 impl RichTextFontCache {
@@ -29,6 +32,7 @@ impl RichTextFontCache {
             loaded_fonts:   HashMap::new(),
             next_font:      FontId(0),
             available_ids:  vec![],
+            pending_setup:  vec![],
         }
     }
 }
