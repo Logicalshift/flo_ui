@@ -193,6 +193,27 @@ impl RichTextFontCache {
     }
 
     ///
+    /// Claims an already loaded font by its ID
+    ///
+    /// Unlike `font()`, this doesn't load a font from the system: it re-claims a font that is already in the
+    /// cache. This is used when a layout is partially re-laid out and the fonts used by the parts that aren't
+    /// being re-laid out need to be re-claimed (so that their IDs aren't re-used while the existing layout
+    /// still refers to them).
+    ///
+    /// Returns None if the font with the given ID isn't in the cache (eg, if all of its claims have been
+    /// released and it has been removed).
+    ///
+    pub fn claim(&mut self, id: FontId) -> Option<LoadedFont> {
+        let font = self.loaded_fonts.values()
+            .find(|font| font.id() == id)
+            .cloned()?;
+
+        *self.refcounts.entry(font.id()).or_insert(0) += 1;
+
+        Some(font)
+    }
+
+    ///
     /// Takes the drawing actions that are required to load the fonts in this cache into the renderer
     ///
     /// These actions must be performed before rendering any text that relies on this cache. The actions are
