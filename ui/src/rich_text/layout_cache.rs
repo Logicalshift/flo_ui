@@ -1281,4 +1281,52 @@ mod test {
         assert_eq!(cache.lines.len(), 1);
         assert_eq!(cache.lines[0].range, 0..5);
     }
+
+    #[test]
+    fn test_apply_action_before_first_rendered_cell() {
+        let black = lato_attribute((0.0, 0.0, 0.0, 1.0));
+        let red   = lato_attribute((1.0, 0.0, 0.0, 1.0));
+
+        // The first two cells use the default font, and the last cell uses Lato
+        let mut rope = test_rope("cur");
+        rope.set_attributes(2..3, black.clone());
+
+        // Reproduce the state where the default font is unavailable without depending on the system fonts:
+        // lay out the Lato suffix on its own, then move its ranges into the coordinates of the full rope
+        let mut suffix = test_rope("r");
+        suffix.set_attributes(0..1, black.clone());
+
+        let mut cache = test_layout_cache();
+        cache.layout(&suffix, 1000.0, 18.0);
+        cache.lines[0].range          = 2..3;
+        cache.lines[0].runs[0].range  = 2..3;
+        cache.rope                    = rope.clone();
+
+        // Give the previously skipped cells a bundled font, so that they should now be included in the layout
+        let action = RopeAction::SetAttributes(0..2, red);
+        cache.apply_action(action.clone());
+
+        let incremental_lines = cache.lines.clone();
+        let incremental_size  = cache.size();
+
+        rope.edit(action);
+        cache.layout(&rope, 1000.0, 18.0);
+
+        assert_eq!(incremental_lines.len(), cache.lines.len());
+        for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
+            assert_eq!(incremental.range, full.range);
+            assert_eq!(incremental.baseline, full.baseline);
+            assert_eq!(incremental.width, full.width);
+            assert_eq!(incremental.height, full.height);
+            assert_eq!(incremental.runs.len(), full.runs.len());
+
+            for (incremental_run, full_run) in incremental.runs.iter().zip(full.runs.iter()) {
+                assert_eq!(incremental_run.range, full_run.range);
+                assert_eq!(incremental_run.font, full_run.font);
+                assert_eq!(incremental_run.color, full_run.color);
+                assert_eq!(incremental_run.glyphs, full_run.glyphs);
+            }
+        }
+        assert_eq!(incremental_size, cache.size());
+    }
 }
