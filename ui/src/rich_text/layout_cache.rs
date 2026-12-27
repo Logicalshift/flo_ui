@@ -491,8 +491,16 @@ impl RichTextLayoutCache {
         // can absorb the first word of the following line, so it can't be kept verbatim when the following text
         // changes. Re-laying out from it also means the whitespace that was dropped at the wrap is reconsidered.
         let start_line = first_affected.saturating_sub(1);
+        let pos        = self.lines[start_line].range.start;
 
-        Some((start_line, self.lines[start_line].range.start))
+        // The selected line can start after the action if earlier cells were skipped (eg, because their font
+        // couldn't be loaded). Its old position can't be used in the edited rope in that case, so re-layout from
+        // the start of the rope instead.
+        if range_start < pos {
+            return Some((0, 0));
+        }
+
+        Some((start_line, pos))
     }
 
     ///
@@ -1328,5 +1336,37 @@ mod test {
             }
         }
         assert_eq!(incremental_size, cache.size());
+    }
+
+    #[test]
+    fn test_apply_action_before_first_rendered_cell_with_trailing_newline() {
+        let black = lato_attribute((0.0, 0.0, 0.0, 1.0));
+        let red   = lato_attribute((1.0, 0.0, 0.0, 1.0));
+
+        let mut rope = test_rope("cur\n");
+        rope.set_attributes(2..4, black.clone());
+
+        // Lay out the suffix independently to reproduce a skipped prefix without relying on system fonts
+        let mut suffix = test_rope("r\n");
+        suffix.set_attributes(0..2, black.clone());
+
+        let mut cache = test_layout_cache();
+        cache.layout(&suffix, 1000.0, 18.0);
+        assert_eq!(cache.lines.len(), 2);
+        assert_eq!(cache.lines[1].range, 0..0);
+
+        cache.lines[0].range          = 2..4;
+        cache.lines[0].runs[0].range  = 2..3;
+        cache.rope                    = rope.clone();
+
+        // The trailing empty line must not prevent the skipped prefix from being re-laid out
+        cache.apply_action(RopeAction::SetAttributes(0..2, red));
+
+        assert_eq!(cache.lines.len(), 2);
+        assert_eq!(cache.lines[0].range, 0..4);
+        assert_eq!(cache.lines[0].runs.len(), 2);
+        assert_eq!(cache.lines[0].runs[0].range, 0..2);
+        assert_eq!(cache.lines[0].runs[1].range, 2..3);
+        assert_eq!(cache.lines[1].range, 0..0);
     }
 }
