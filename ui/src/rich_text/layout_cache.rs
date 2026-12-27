@@ -1,10 +1,11 @@
 use super::font_cache::*;
 
-use crate::messages::RichText;
+use crate::messages::{RichText, RichTextAttribute};
 
 use flo_draw::canvas::*;
-use flo_rope::Rope;
+use flo_rope::{Rope, RopeAction, RopeMut};
 
+use std::collections::{HashSet};
 use std::mem;
 use std::ops::{Range};
 use std::sync::*;
@@ -33,8 +34,8 @@ struct RichTextLayoutRun {
 ///
 /// A line of laid out text
 ///
-/// (The cell range and baseline are stored for use by future revisions that handle `RopeAction`s and partial
-/// renderings, so they aren't all read by the current revision)
+/// (The baseline is stored for use by future revisions that do partial renderings, so it isn't read by the
+/// current revision)
 ///
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
@@ -332,6 +333,13 @@ pub struct RichTextLayoutCache {
     /// The fonts used by this layout
     fonts: Arc<Mutex<RichTextFontCache>>,
 
+    /// The rope that this layout is based on
+    ///
+    /// This is kept up to date as `RopeAction`s are applied with `apply_action()`, so that the layout can be
+    /// updated incrementally without the caller needing to supply the rope again.
+    ///
+    rope: RichText,
+
     /// The lines that have been laid out
     lines: Vec<RichTextLayoutLine>,
 
@@ -340,6 +348,12 @@ pub struct RichTextLayoutCache {
 
     /// The size of the laid out text (width, height)
     size: (f32, f32),
+
+    /// The maximum width that the text is wrapped at (used when re-laying out after a `RopeAction`)
+    max_width: f32,
+
+    /// The em size that the text is laid out at (used when re-laying out after a `RopeAction`)
+    em_size: f32,
 }
 
 impl RichTextLayoutCache {
@@ -349,11 +363,22 @@ impl RichTextLayoutCache {
     pub fn new(fonts: Arc<Mutex<RichTextFontCache>>) -> Self {
         Self {
             fonts,
+            rope:           RichText::new(),
             lines:          vec![],
             claimed_fonts:  vec![],
             size:           (0.0, 0.0),
+            max_width:      0.0,
+            em_size:        0.0,
         }
     }
+
+    ///
+    /// The rope that this layout is based on
+    ///
+    /// The rope is kept up to date as `RopeAction`s are applied with `apply_action()`.
+    ///
+    #[inline]
+    pub fn rope(&self) -> &RichText { &self.rope }
 
     ///
     /// The size of the laid out text (width, height)
@@ -379,31 +404,8 @@ impl RichTextLayoutCache {
         // The state of the line that is currently being built
         let mut line                            = LineLayoutState::new(0.0);
 
-        // Walk the rope, reading the attributes that apply to each range of cells
-        let rope_len    = rope.len();
-        let mut pos     = 0;
-        while pos < rope_len {
-            // Read the attribute and the extent of the cells that use it
-            let (attr, extent) = rope.read_attributes(pos);
-
-            // Claim the font for this range of text
-            let Some(font) = self.fonts.lock().ok().and_then(|mut fonts| fonts.font(&attr.font)) else {
-                // If we can't load any font at all, skip this range
-                pos = extent.end.max(pos + 1);
-                continue;
-            };
-            self.claimed_fonts.push(font.clone());
-
-            // Read the text in this range
-            let cells: Vec<u8>   = rope.read_cells(extent.clone()).copied().collect();
-            let text             = String::from_utf8_lossy(&cells);
-
-            // Lay out the text, wrapping it into lines as necessary
-            layout_text_run(&mut line, &mut lines, &font, *attr.color, attr.line_layout.text_alignment, &text, extent.start, em_size, max_width);
-
-            // Move to the next range (guarding against an empty extent so that we can't loop forever)
-            pos = extent.end.max(pos + 1);
-        }
+        // Lay out the text in the rope
+        layout_range(&self.fonts, &mut self.claimed_fonts, rope, 0, &mut line, &mut lines, max_width, em_size);
 
         // Finish the last line (if there's anything to show)
         if line.has_content || !lines.is_empty() {
@@ -413,10 +415,162 @@ impl RichTextLayoutCache {
         // Store the layout
         self.lines = lines;
 
+        // Remember the rope and the layout parameters so that changes can be applied incrementally
+        self.rope       = rope.clone();
+        self.max_width  = max_width;
+        self.em_size    = em_size;
+
         // Calculate the size of the laid out text
-        let width  = self.lines.iter().map(|line| line.width).fold(0.0, f32::max);
-        let height = self.lines.iter().map(|line| line.height).sum();
-        self.size  = (width, height);
+        self.update_size();
+    }
+
+    ///
+    /// Applies an editing action to the laid out rope, updating the layout to reflect the change
+    ///
+    /// The action is applied to the rope that this layout is based on (see `rope()`), and the layout is updated
+    /// accordingly. Only the parts of the layout that are affected by the action are re-laid out: the lines that
+    /// come before the change are kept as they are (their glyphs aren't regenerated).
+    ///
+    /// If there's nothing laid out yet, the whole rope is re-laid out instead.
+    ///
+    /// This is the incremental counterpart to `layout()`: use `layout()` to (re)calculate the whole layout and
+    /// `apply_action()` to keep it up to date as the rope changes.
+    ///
+    pub fn apply_action(&mut self, action: RopeAction<u8, RichTextAttribute>) {
+        // The range of cells that the action affects, in the coordinates of the rope that was laid out
+        let range = match &action {
+            RopeAction::Replace(range, _)               => range.clone(),
+            RopeAction::SetAttributes(range, _)         => range.clone(),
+            RopeAction::ReplaceAttributes(range, _, _)  => range.clone(),
+        };
+
+        // Find the first line that the action could affect and the position to re-layout from
+        match self.find_relayout_start(range.start) {
+            // The text before the first affected line is unaffected, so re-layout from that line and keep the
+            // lines before it
+            Some((start_line, pos)) => {
+                self.relayout_from(start_line, pos, action);
+            },
+
+            // There's nothing laid out yet, so apply the action and re-layout the whole rope
+            None => {
+                self.rope.edit(action);
+
+                let rope = mem::take(&mut self.rope);
+                let (max_width, em_size) = (self.max_width, self.em_size);
+                self.layout(&rope, max_width, em_size);
+            },
+        }
+    }
+
+    ///
+    /// Finds the first line that could be affected by a change starting at the given position, and the position
+    /// in the rope to re-layout from
+    ///
+    /// Returns None if there's nothing laid out (in which case a full re-layout is needed).
+    ///
+    fn find_relayout_start(&self, range_start: usize) -> Option<(usize, usize)> {
+        // The first line that extends past the start of the change is the first line that could be affected by it
+        let first_affected = self.lines.iter().position(|line| line.range.end > range_start);
+
+        let first_affected = match first_affected {
+            Some(idx)  => idx,
+
+            None       => {
+                // No line extends past the start of the change (it's at or past the end of the laid out text):
+                // re-layout from the last line so that text appended at the end is picked up
+                if self.lines.is_empty() {
+                    return None;
+                }
+
+                self.lines.len() - 1
+            },
+        };
+
+        // The line before the first affected line may also be affected: a wrapped line that ends in whitespace
+        // can absorb the first word of the following line, so it can't be kept verbatim when the following text
+        // changes. Re-laying out from it also means the whitespace that was dropped at the wrap is reconsidered.
+        let start_line = first_affected.saturating_sub(1);
+
+        Some((start_line, self.lines[start_line].range.start))
+    }
+
+    ///
+    /// Re-lays out the layout from the given line and position, keeping the lines before it
+    ///
+    /// The action is applied to the stored rope before the affected part of the layout is recalculated.
+    ///
+    fn relayout_from(&mut self, start_line: usize, pos: usize, action: RopeAction<u8, RichTextAttribute>) {
+        // Claim the fonts that are used by the lines that will be kept. This must happen before the existing
+        // claims are released, so that the font IDs aren't re-used while the kept lines still refer to them.
+        let kept_claims = self.claim_kept_fonts(0..start_line);
+
+        // Release the fonts that were claimed by the previous layout
+        self.release_fonts();
+
+        // Apply the action to the stored rope
+        self.rope.edit(action);
+
+        // The top of the first affected line: the lines before it are unchanged, so their heights are unchanged
+        let start_top = if start_line == 0 {
+            0.0
+        } else {
+            -self.lines[0..start_line].iter().map(|line| line.height).sum::<f32>()
+        };
+
+        // Keep the lines before the first affected line and re-layout the rest
+        let mut lines: Vec<RichTextLayoutLine> = self.lines.drain(..start_line).collect();
+        let mut line = LineLayoutState::new(start_top);
+        layout_range(&self.fonts, &mut self.claimed_fonts, &self.rope, pos, &mut line, &mut lines, self.max_width, self.em_size);
+
+        // Finish the last line (if there's anything to show)
+        if line.has_content || !lines.is_empty() {
+            lines.push(line.finish(self.max_width, self.em_size));
+        }
+
+        // Store the layout
+        self.lines = lines;
+
+        // The fonts claimed for the kept lines are re-claimed on top of the fonts claimed by the re-layout
+        self.claimed_fonts.extend(kept_claims);
+
+        // Calculate the size of the laid out text
+        self.update_size();
+    }
+
+    ///
+    /// Claims the fonts that are used by the given range of laid out lines
+    ///
+    /// Each font is claimed once (the same font may be used by several runs).
+    ///
+    fn claim_kept_fonts(&mut self, kept_range: Range<usize>) -> Vec<LoadedFont> {
+        let mut kept_claims: Vec<LoadedFont>    = vec![];
+        let mut claimed_ids: HashSet<FontId>    = HashSet::new();
+
+        let Ok(mut fonts) = self.fonts.lock() else {
+            return kept_claims;
+        };
+
+        for line in &self.lines[kept_range] {
+            for run in &line.runs {
+                if claimed_ids.insert(run.font) {
+                    if let Some(font) = fonts.claim(run.font) {
+                        kept_claims.push(font);
+                    }
+                }
+            }
+        }
+
+        kept_claims
+    }
+
+    ///
+    /// Calculates the size of the laid out text from the lines
+    ///
+    fn update_size(&mut self) {
+        let width   = self.lines.iter().map(|line| line.width).fold(0.0, f32::max);
+        let height  = self.lines.iter().map(|line| line.height).sum();
+        self.size   = (width, height);
     }
 
     ///
@@ -472,6 +626,57 @@ impl RichTextLayoutCache {
 impl Drop for RichTextLayoutCache {
     fn drop(&mut self) {
         self.release_fonts();
+    }
+}
+
+///
+/// Lays out the text in a rope starting at the given position
+///
+/// Completed lines are pushed onto `lines`, and the line that is currently being built is updated in `line`.
+/// The fonts that are used are claimed and added to `claimed_fonts`.
+///
+/// This is used both for laying out a whole rope (starting at position 0) and for re-laying out the part of a
+/// rope that is affected by a `RopeAction` (starting at the first affected line).
+///
+fn layout_range(
+    fonts:          &Arc<Mutex<RichTextFontCache>>,
+    claimed_fonts:  &mut Vec<LoadedFont>,
+    rope:           &RichText,
+    start_pos:      usize,
+    line:           &mut LineLayoutState,
+    lines:          &mut Vec<RichTextLayoutLine>,
+    max_width:      f32,
+    em_size:        f32,
+) {
+    let rope_len = rope.len();
+    let mut pos  = start_pos;
+
+    // Walk the rope, reading the attributes that apply to each range of cells
+    while pos < rope_len {
+        // Read the attribute and the extent of the cells that use it
+        let (attr, extent) = rope.read_attributes(pos);
+
+        // The extent may start before `pos` (if `pos` falls in the middle of a range of cells that share an
+        // attribute), so the text is read from `pos` rather than from the start of the extent
+        let extent_end = extent.end.max(pos + 1);
+
+        // Claim the font for this range of text
+        let Some(font) = fonts.lock().ok().and_then(|mut fonts| fonts.font(&attr.font)) else {
+            // If we can't load any font at all, skip this range
+            pos = extent_end;
+            continue;
+        };
+        claimed_fonts.push(font.clone());
+
+        // Read the text in this range
+        let cells: Vec<u8>   = rope.read_cells(pos..extent_end).copied().collect();
+        let text             = String::from_utf8_lossy(&cells);
+
+        // Lay out the text, wrapping it into lines as necessary
+        layout_text_run(line, lines, &font, *attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width);
+
+        // Move to the next range (guarding against an empty extent so that we can't loop forever)
+        pos = extent_end;
     }
 }
 
@@ -778,5 +983,302 @@ mod test {
 
         // Dropping the cache releases its claims
         drop(cache);
+    }
+
+    #[test]
+    fn test_apply_action_replace() {
+        let mut cache = test_layout_cache();
+
+        let mut rope = test_rope("Hello world");
+        rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+        cache.layout(&rope, 1000.0, 18.0);
+
+        // Replace 'world' with 'there'
+        let action = RopeAction::Replace(6..11, b"there".to_vec());
+        cache.apply_action(action);
+
+        // The text should now be 'Hello there' (still 11 cells)
+        assert_eq!(cache.lines.len(), 1);
+        assert_eq!(cache.lines[0].range, 0..11);
+
+        // The stored rope should reflect the change
+        let cells = cache.rope().read_cells(0..cache.rope().len()).copied().collect::<Vec<u8>>();
+        assert_eq!(String::from_utf8_lossy(&cells), "Hello there");
+    }
+
+    #[test]
+    fn test_apply_action_set_attributes() {
+        let mut cache = test_layout_cache();
+
+        let mut rope = test_rope("Hello world");
+        rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+        cache.layout(&rope, 1000.0, 18.0);
+        assert_eq!(cache.lines.len(), 1);
+        assert_eq!(cache.lines[0].runs.len(), 1);
+
+        // Change the attributes of 'world'
+        let action = RopeAction::SetAttributes(6..11, lato_attribute((1.0, 0.0, 0.0, 1.0)));
+        cache.apply_action(action);
+
+        // The text should now be drawn in two runs (one for each colour)
+        assert_eq!(cache.lines.len(), 1);
+        assert_eq!(cache.lines[0].runs.len(), 2);
+        assert_eq!(cache.lines[0].runs[0].range, 0..6);
+        assert_eq!(cache.lines[0].runs[1].range, 6..11);
+    }
+
+    #[test]
+    fn test_apply_action_matches_full_relayout() {
+        // Check that applying an action incrementally produces the same layout as re-laying out the whole rope
+        let actions = vec![
+            RopeAction::Replace(6..11, b"there".to_vec()),
+            RopeAction::SetAttributes(0..5, lato_attribute((1.0, 0.0, 0.0, 1.0))),
+            RopeAction::ReplaceAttributes(6..11, b"there".to_vec(), lato_attribute((0.0, 1.0, 0.0, 1.0))),
+            RopeAction::Replace(0..0, b"Oh, ".to_vec()),
+            RopeAction::Replace(11..11, b"!".to_vec()),
+        ];
+
+        for action in actions {
+            let mut cache = test_layout_cache();
+
+            let mut rope = test_rope("Hello world");
+            rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+            cache.layout(&rope, 1000.0, 18.0);
+
+            // Apply the action incrementally and keep a copy of the result
+            cache.apply_action(action.clone());
+            let incremental_lines = cache.lines.clone();
+            let incremental_size  = cache.size();
+
+            // Apply the same action to the caller's rope and re-lay out the whole thing
+            rope.edit(action.clone());
+            cache.layout(&rope, 1000.0, 18.0);
+
+            assert_eq!(cache.lines.len(), incremental_lines.len(), "action: {:?}", action);
+            assert_eq!(cache.size(), incremental_size, "action: {:?}", action);
+
+            for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
+                assert_eq!(incremental.range, full.range, "action: {:?}", action);
+                assert_eq!(incremental.width, full.width, "action: {:?}", action);
+                assert_eq!(incremental.height, full.height, "action: {:?}", action);
+                assert_eq!(incremental.runs.len(), full.runs.len(), "action: {:?}", action);
+
+                for (incremental_run, full_run) in incremental.runs.iter().zip(full.runs.iter()) {
+                    assert_eq!(incremental_run.range, full_run.range, "action: {:?}", action);
+                    assert_eq!(incremental_run.font, full_run.font, "action: {:?}", action);
+                    assert_eq!(incremental_run.color, full_run.color, "action: {:?}", action);
+                    assert_eq!(incremental_run.glyphs, full_run.glyphs, "action: {:?}", action);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_apply_action_matches_full_relayout_multiline() {
+        // Check that a partial re-layout (which keeps the lines that aren't affected) produces the same layout
+        // as re-laying out the whole rope, for a rope that wraps onto multiple lines
+        let actions = vec![
+            // Change somewhere in the middle of the text
+            RopeAction::Replace(20..25, b"XYZ".to_vec()),
+            RopeAction::SetAttributes(15..30, lato_attribute((1.0, 0.0, 0.0, 1.0))),
+            // Append at the end
+            RopeAction::Replace(43..43, b" again".to_vec()),
+        ];
+
+        for action in actions {
+            let mut cache = test_layout_cache();
+
+            let mut rope = test_rope("The quick brown fox jumps over the lazy dog");
+            rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+            // Lay out at a width that wraps the text onto multiple lines
+            cache.layout(&rope, 120.0, 18.0);
+            assert!(cache.lines.len() > 1);
+
+            // Apply the action incrementally and keep a copy of the result
+            cache.apply_action(action.clone());
+            let incremental_lines = cache.lines.clone();
+            let incremental_size  = cache.size();
+
+            // Apply the same action to the caller's rope and re-lay out the whole thing
+            rope.edit(action.clone());
+            cache.layout(&rope, 120.0, 18.0);
+
+            assert_eq!(cache.lines.len(), incremental_lines.len(), "action: {:?}", action);
+            assert_eq!(cache.size(), incremental_size, "action: {:?}", action);
+
+            for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
+                assert_eq!(incremental.range, full.range, "action: {:?}", action);
+                assert_eq!(incremental.width, full.width, "action: {:?}", action);
+                assert_eq!(incremental.height, full.height, "action: {:?}", action);
+                assert_eq!(incremental.runs.len(), full.runs.len(), "action: {:?}", action);
+
+                for (incremental_run, full_run) in incremental.runs.iter().zip(full.runs.iter()) {
+                    assert_eq!(incremental_run.range, full_run.range, "action: {:?}", action);
+                    assert_eq!(incremental_run.font, full_run.font, "action: {:?}", action);
+                    assert_eq!(incremental_run.color, full_run.color, "action: {:?}", action);
+                    assert_eq!(incremental_run.glyphs, full_run.glyphs, "action: {:?}", action);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_apply_action_random_matches_full_relayout() {
+        // Apply a sequence of random edits incrementally, checking after each one that the incremental layout is
+        // identical to a full re-layout of the rope. This catches cases where keeping a line that looks
+        // unaffected turns out to be wrong (eg, because the following text now fits onto it).
+        let mut state: u64 = 0x0123_4567_89ab_cdef;
+        let mut rand       = move || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize
+        };
+
+        let black = lato_attribute((0.0, 0.0, 0.0, 1.0));
+        let red   = lato_attribute((1.0, 0.0, 0.0, 1.0));
+
+        // Start with a rope that wraps onto several lines
+        let mut reference = test_rope("The quick brown fox jumps over the lazy dog");
+        reference.set_attributes(0..reference.len(), black.clone());
+
+        let mut cache = test_layout_cache();
+        cache.layout(&reference, 120.0, 18.0);
+
+        // A second cache that is used to perform the full re-layout that the incremental layout is compared to
+        let mut full = test_layout_cache();
+
+        for iteration in 0..10 {
+            let len = reference.len();
+
+            // Build a random action (a replacement, an attribute change or both)
+            let action = match rand() % 3 {
+                0 => {
+                    let start       = if len == 0 { 0 } else { rand() % (len + 1) };
+                    let end         = start + if len > start { rand() % (len - start + 1) } else { 0 };
+                    let new_text: Vec<u8> = (0..rand() % 5).map(|_| random_cell(&mut rand)).collect();
+                    RopeAction::Replace(start..end, new_text)
+                },
+
+                1 => {
+                    if len == 0 {
+                        RopeAction::SetAttributes(0..0, red.clone())
+                    } else {
+                        let start = rand() % len;
+                        let end   = start + 1 + rand() % (len - start);
+                        RopeAction::SetAttributes(start..end, red.clone())
+                    }
+                },
+
+                _ => {
+                    let color = if rand() % 2 == 0 { red.clone() } else { black.clone() };
+
+                    if len == 0 {
+                        RopeAction::ReplaceAttributes(0..0, vec![], color)
+                    } else {
+                        let start       = rand() % len;
+                        let end         = start + 1 + rand() % (len - start);
+                        let cells: Vec<u8> = (start..end).map(|_| random_cell(&mut rand)).collect();
+                        RopeAction::ReplaceAttributes(start..end, cells, color)
+                    }
+                },
+            };
+
+            // Apply the action incrementally to the cache, and to the reference rope
+            reference.edit(action.clone());
+            cache.apply_action(action.clone());
+
+            // Lay the reference rope out from scratch
+            full.layout(&reference, 120.0, 18.0);
+
+            // The incremental layout must be identical to the full re-layout
+            let context = format!("iteration {} action {:?}", iteration, action);
+
+            assert_eq!(cache.lines.len(), full.lines.len(), "{}", context);
+            assert_eq!(cache.size(), full.size(), "{}", context);
+
+            for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
+                assert_eq!(incremental.range, expected.range, "{}", context);
+                assert_eq!(incremental.width, expected.width, "{}", context);
+                assert_eq!(incremental.height, expected.height, "{}", context);
+                assert_eq!(incremental.runs.len(), expected.runs.len(), "{}", context);
+
+                for (incremental_run, expected_run) in incremental.runs.iter().zip(expected.runs.iter()) {
+                    assert_eq!(incremental_run.range, expected_run.range, "{}", context);
+                    assert_eq!(incremental_run.font, expected_run.font, "{}", context);
+                    assert_eq!(incremental_run.color, expected_run.color, "{}", context);
+                    assert_eq!(incremental_run.glyphs, expected_run.glyphs, "{}", context);
+                }
+            }
+        }
+    }
+
+    ///
+    /// Picks a random cell for the random relayout test (mostly letters, with the occasional space or newline)
+    ///
+    fn random_cell(rand: &mut impl FnMut() -> usize) -> u8 {
+        match rand() % 10 {
+            0 => b' ',
+            1 => b'\n',
+            _ => b'a' + (rand() % 26) as u8,
+        }
+    }
+
+    #[test]
+    fn test_apply_action_preserves_unaffected_lines() {
+        let mut cache = test_layout_cache();
+
+        let mut rope = test_rope("The quick brown fox jumps over the lazy dog");
+        rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+        // Lay out the text at a width that wraps it onto multiple lines
+        cache.layout(&rope, 120.0, 18.0);
+        assert!(cache.lines.len() > 1);
+
+        // Keep a copy of the first line
+        let first_line_before = cache.lines[0].clone();
+
+        // Apply an action that only affects the end of the text
+        let action = RopeAction::Replace(rope.len() - 3..rope.len(), b"cat".to_vec());
+        cache.apply_action(action);
+
+        // The first line should be untouched (same cells, metrics and glyphs)
+        assert_eq!(cache.lines[0].range, first_line_before.range);
+        assert_eq!(cache.lines[0].width, first_line_before.width);
+        assert_eq!(cache.lines[0].height, first_line_before.height);
+        assert_eq!(cache.lines[0].runs.len(), first_line_before.runs.len());
+
+        for (run_before, run_after) in first_line_before.runs.iter().zip(cache.lines[0].runs.iter()) {
+            assert_eq!(run_before.glyphs, run_after.glyphs);
+        }
+    }
+
+    #[test]
+    fn test_apply_action_append_and_remove() {
+        let mut cache = test_layout_cache();
+
+        let mut rope = test_rope("Hello");
+        rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+        cache.layout(&rope, 1000.0, 18.0);
+        assert_eq!(cache.lines.len(), 1);
+
+        // Appending text at the end should extend the layout
+        let action = RopeAction::Replace(5..5, b" world".to_vec());
+        cache.apply_action(action);
+        rope.edit(RopeAction::Replace(5..5, b" world".to_vec()));
+
+        assert_eq!(cache.lines.len(), 1);
+        assert_eq!(cache.lines[0].range, 0..11);
+
+        // Removing that text should bring it back
+        let action = RopeAction::Replace(5..11, vec![]);
+        cache.apply_action(action);
+        rope.edit(RopeAction::Replace(5..11, vec![]));
+
+        assert_eq!(cache.lines.len(), 1);
+        assert_eq!(cache.lines[0].range, 0..5);
     }
 }
