@@ -61,3 +61,9 @@ pub use flo_render_software as render2d;
 
 /// flo_curves is a comprehensive bezier curve and path handling library
 pub use flo_curves          as curves;
+
+/// flo_rope provides the rope data structure used by the rich text system
+///
+/// The rich text messages and layout are built on top of flo_rope's attributed ropes, so this
+/// re-export provides the `Rope`/`RopeMut` traits and `RopeAction` type for working with them.
+pub use flo_rope            as rope;
