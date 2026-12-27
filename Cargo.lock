@@ -1184,6 +1184,7 @@ dependencies = [
  "flo_curves",
  "flo_draw",
  "flo_render_software",
+ "flo_rope",
  "flo_scene",
  "flo_scene_binding",
  "flo_scene_guest",
