@@ -5,13 +5,19 @@ use flo_binding::*;
 ///
 /// As constant values don't have to be monitored, these require less resources than non-constant values.
 ///
-#[derive(Clone, PartialEq)]
-pub enum BindingOrValue<TVal> {
+#[derive(Clone)]
+pub enum BindingOrValue<TVal> 
+where 
+    TVal: 'static + Clone + Send + PartialEq,
+{
     ConstantValue(TVal),
     Binding(BindRef<TVal>),
 }
 
-impl<TVal> From<TVal> for BindingOrValue<TVal> {
+impl<TVal> From<TVal> for BindingOrValue<TVal>
+where 
+    TVal: 'static + Clone + Send + PartialEq,
+{
     #[inline]
     fn from(value: TVal) -> Self {
         BindingOrValue::ConstantValue(value)
