@@ -10,6 +10,9 @@ pub mod focus;
 /// The Dialog subprogram displays dialogs that the user can interact with in various ways
 pub mod dialog;
 
+/// Provides structures that define the common controls
+pub mod control_definitions;
+
 /// The UiExt trait starts up the UI subprograms in a scene
 pub mod ui_ext;
 
