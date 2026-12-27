@@ -12,6 +12,7 @@ flo_scene_messages  = "0.3"
 flo_canvas          = "0.4"
 flo_canvas_events   = "0.4"
 flo_curves          = "0.8"
+flo_rope            = "0.2"
 
 futures             = "0.3"
 serde               = { version = "1.0", features = [ "derive" ] }
