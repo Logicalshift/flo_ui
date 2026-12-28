@@ -1,0 +1,103 @@
+use crate::messages::{LineLayout, RichText, RichTextAttribute};
+use crate::rich_text::*;
+
+use flo_draw::canvas::*;
+use flo_rope::{Rope, RopeMut};
+
+use std::sync::{Arc, Mutex};
+
+///
+/// Creates a layout cache with the Lato font registered (so that the tests don't depend on the system fonts)
+///
+pub(super) fn test_layout_cache() -> RichTextLayoutCache {
+    let mut fonts = RichTextFontCache::new(NamespaceId::new());
+
+    let face = CanvasFontFace::from_slice(include_bytes!("../../../test_data/Lato-Regular.ttf"));
+    fonts.add_font(FontSpec::from("Lato"), face).unwrap();
+
+    RichTextLayoutCache::new(Arc::new(Mutex::new(fonts)))
+}
+
+///
+/// Creates a rich text rope with the given text
+///
+pub(super) fn test_rope(text: &str) -> RichText {
+    RichText::from(text.bytes().collect::<Vec<u8>>())
+}
+
+///
+/// Creates a rich text attribute that uses the Lato font
+///
+pub(super) fn lato_attribute(color: (f32, f32, f32, f32)) -> RichTextAttribute {
+    RichTextAttribute {
+        font:           Arc::new(FontSpec::from("Lato")),
+        color:          Arc::new(Color::Rgba(color.0, color.1, color.2, color.3)),
+        line_layout:    Arc::new(LineLayout::default()),
+    }
+}
+
+///
+/// Creates a rope containing the given text that is aligned in the given way
+///
+pub(super) fn aligned_rope(text: &str, alignment: TextAlignment) -> RichText {
+    let mut rope   = test_rope(text);
+    let mut layout = LineLayout::default();
+    layout.text_alignment = alignment;
+
+    let mut attr = lato_attribute((0.0, 0.0, 0.0, 1.0));
+    attr.line_layout = Arc::new(layout);
+    rope.set_attributes(0..rope.len(), attr);
+
+    rope
+}
+
+///
+/// Computes the absolute baseline of each line (lines store their positions relative to the previous line)
+///
+pub(super) fn absolute_baselines(cache: &RichTextLayoutCache) -> Vec<f32> {
+    let mut top = 0.0;
+    cache.lines.iter().map(|line| {
+        top += line.y_offset;
+        top + line.baseline
+    }).collect()
+}
+
+///
+/// The bounds of the glyph origins in a laid out cache: (min_x, max_x, min_y, max_y)
+///
+pub(super) fn glyph_origin_bounds(cache: &RichTextLayoutCache) -> (f32, f32, f32, f32) {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+
+    // Glyphs are stored relative to their line's baseline, so accumulate the line positions to get the
+    // absolute position of each glyph
+    let mut top = 0.0;
+    for line in &cache.lines {
+        top += line.y_offset;
+        let baseline = top + line.baseline;
+
+        for run in &line.runs {
+            for glyph in &run.glyphs {
+                min_x = min_x.min(glyph.location.0);
+                max_x = max_x.max(glyph.location.0);
+                min_y = min_y.min(glyph.location.1 + baseline);
+                max_y = max_y.max(glyph.location.1 + baseline);
+            }
+        }
+    }
+
+    (min_x, max_x, min_y, max_y)
+}
+
+///
+/// Picks a random cell for the random relayout test (mostly letters, with the occasional space or newline)
+///
+pub(super) fn random_cell(rand: &mut impl FnMut() -> usize) -> u8 {
+    match rand() % 10 {
+        0 => b' ',
+        1 => b'\n',
+        _ => b'a' + (rand() % 26) as u8,
+    }
+}

@@ -1,0 +1,265 @@
+use super::helpers::*;
+
+use crate::messages::RichText;
+
+use flo_draw::canvas::*;
+use flo_rope::{Rope, RopeMut};
+
+#[test]
+fn test_basic_layout() {
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("Hello, world");
+    rope.set_attributes(0..rope.len(), lato_attribute((1.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // The text should fit on a single line
+    assert_eq!(cache.lines.len(), 1);
+
+    let line = &cache.lines[0];
+    assert_eq!(line.range, 0..12);
+    assert!(line.width > 0.0);
+    assert!(line.height > 0.0);
+
+    // There should be glyphs for the text
+    assert_eq!(line.runs.len(), 1);
+    assert!(line.runs[0].glyphs.len() > 0);
+
+    // The size should reflect the laid out text
+    assert!(cache.size().0 > 0.0);
+    assert!(cache.size().1 > 0.0);
+
+    // Drawing should produce the namespace, the fill colour and the glyphs, but not the font setup
+    // (which is retrieved separately)
+    let mut drawing = vec![];
+    cache.draw(&mut drawing, (0.0, 0.0));
+
+    assert!(matches!(drawing[0], Draw::Namespace(_)));
+    assert!(!drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
+    assert!(drawing.iter().any(|draw| matches!(draw, Draw::FillColor(_))));
+    assert!(drawing.iter().any(|draw| match draw {
+        Draw::Font(_, FontOp::DrawGlyphs(glyphs))    => glyphs.len() > 0,
+        _                                            => false,
+    }));
+
+    // The font setup is produced separately by the font cache (and it can still be taken after drawing)
+    let setup = cache.fonts.lock().unwrap().take_pending_setup();
+    assert!(setup.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
+}
+
+#[test]
+fn test_wrapping() {
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("Hello, world");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    // Lay out the text at a width that's too narrow for it to fit on a single line
+    cache.layout(&rope, 50.0, 18.0);
+
+    // The text should wrap onto multiple lines
+    assert!(cache.lines.len() >= 2);
+
+    // The lines should cover the whole rope
+    let covered = cache.lines.iter()
+        .map(|line| line.range.clone())
+        .fold(0..0, |acc, range| acc.start.min(range.start)..acc.end.max(range.end));
+    assert_eq!(covered, 0..rope.len());
+}
+
+#[test]
+fn test_newlines() {
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("Hello\nWorld");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // The explicit newline should produce two lines
+    assert_eq!(cache.lines.len(), 2);
+
+    // The first line should cover 'Hello' and the newline that terminates it
+    assert_eq!(cache.lines[0].range, 0..6);
+    assert_eq!(cache.lines[1].range, 6..11);
+
+    // The second line's baseline should be below the first line's
+    let baselines = absolute_baselines(&cache);
+    assert!(baselines[1] < baselines[0]);
+}
+
+#[test]
+fn test_lines_store_positions_relative_to_previous_line() {
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("Hello\nWorld\nAgain");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+    assert_eq!(cache.lines.len(), 3);
+
+    // The first line is positioned relative to the top of the layout
+    assert_eq!(cache.lines[0].y_offset, 0.0);
+
+    // Every following line is exactly one line height below the previous line
+    for idx in 1..cache.lines.len() {
+        assert_eq!(cache.lines[idx].y_offset, -cache.lines[idx - 1].height);
+    }
+
+    // Glyphs are stored relative to their line's baseline, so their y positions don't include the line's
+    // position or baseline (which means repositioning a line doesn't require rewriting its glyphs)
+    for line in &cache.lines {
+        for run in &line.runs {
+            for glyph in &run.glyphs {
+                assert!(glyph.location.1.abs() < 0.01, "glyph y position {} is not relative to the baseline", glyph.location.1);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_multiple_attributes() {
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("Hello world");
+    rope.set_attributes(0..rope.len(), lato_attribute((1.0, 0.0, 0.0, 1.0)));
+    rope.set_attributes(6..rope.len(), lato_attribute((0.0, 0.0, 1.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // The text should fit on a single line, but with two runs (one for each colour)
+    assert_eq!(cache.lines.len(), 1);
+    assert_eq!(cache.lines[0].runs.len(), 2);
+    assert_eq!(cache.lines[0].runs[0].range, 0..6);
+    assert_eq!(cache.lines[0].runs[1].range, 6..11);
+
+    // Drawing should produce a fill colour for each run
+    let mut drawing = vec![];
+    cache.draw(&mut drawing, (0.0, 0.0));
+
+    let fill_colors = drawing.iter()
+        .filter_map(|draw| match draw { Draw::FillColor(color) => Some(*color), _ => None })
+        .collect::<Vec<_>>();
+
+    assert_eq!(fill_colors.len(), 2);
+}
+
+#[test]
+fn test_utf8_text() {
+    let mut cache = test_layout_cache();
+
+    // 'Héllo' is 6 bytes (the 'é' takes two)
+    let mut rope = test_rope("H\u{e9}llo");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+
+    assert_eq!(cache.lines.len(), 1);
+    assert_eq!(cache.lines[0].range, 0..6);
+    assert!(cache.lines[0].runs[0].glyphs.len() > 0);
+}
+
+#[test]
+fn test_utf8_split_across_attribute_boundary() {
+    // The stored cell ranges are meant to be offsets into the rope (they are used to decide which lines a
+    // `RopeAction` affects), so they must always stay within the rope and the runs on a line must cover
+    // disjoint ranges.
+    //
+    // When an attribute boundary falls in the middle of a multi-byte character, the partial UTF-8 sequence
+    // that `layout_range` reads for each range is decoded with `String::from_utf8_lossy`, which replaces it
+    // with U+FFFD (three bytes). The token offsets then come from the *decoded string* rather than the rope,
+    // so they no longer line up with the rope's cell offsets. This test is expected to fail until the ranges
+    // are mapped back to rope offsets correctly.
+    //
+    // 'aéb' is 4 bytes: 'a' (0), 'é' (1..3), 'b' (3). Split the attribute range between the two bytes of 'é'.
+    let mut rope = test_rope("a\u{e9}b");
+    let red      = lato_attribute((1.0, 0.0, 0.0, 1.0));
+    let blue     = lato_attribute((0.0, 0.0, 1.0, 1.0));
+    rope.set_attributes(0..2, red);
+    rope.set_attributes(2..4, blue);
+
+    let mut cache = test_layout_cache();
+    cache.layout(&rope, 1000.0, 18.0);
+
+    let rope_len = rope.len();
+
+    for (line_idx, line) in cache.lines.iter().enumerate() {
+        assert!(
+            line.range.end <= rope_len,
+            "line {} range {:?} extends past the end of the rope ({} cells)",
+            line_idx, line.range, rope_len
+        );
+
+        let mut covered_end = line.range.start;
+        for (run_idx, run) in line.runs.iter().enumerate() {
+            assert!(
+                run.range.end <= rope_len,
+                "line {} run {} range {:?} extends past the end of the rope ({} cells)",
+                line_idx, run_idx, run.range, rope_len
+            );
+            assert!(
+                run.range.start >= line.range.start && run.range.end <= line.range.end,
+                "line {} run {} range {:?} is not contained by the line range {:?}",
+                line_idx, run_idx, run.range, line.range
+            );
+            assert!(
+                run.range.start >= covered_end,
+                "line {} run {} range {:?} overlaps the previous run (which ended at {})",
+                line_idx, run_idx, run.range, covered_end
+            );
+            covered_end = run.range.end;
+        }
+    }
+
+    // The whole character takes the attributes of its final part, so 'é' belongs to the blue range:
+    // the red run covers just 'a' and the blue run covers 'é' and 'b'
+    assert_eq!(cache.lines.len(), 1);
+    assert_eq!(cache.lines[0].range, 0..4);
+    assert_eq!(cache.lines[0].runs.len(), 2);
+    assert_eq!(cache.lines[0].runs[0].range, 0..1);
+    assert_eq!(cache.lines[0].runs[0].color, Color::Rgba(1.0, 0.0, 0.0, 1.0));
+    assert_eq!(cache.lines[0].runs[1].range, 1..4);
+    assert_eq!(cache.lines[0].runs[1].color, Color::Rgba(0.0, 0.0, 1.0, 1.0));
+}
+
+#[test]
+fn test_utf8_split_at_multiple_boundaries() {
+    // A three-byte character ('€' = 0xE2 0x82 0xAC) whose bytes are covered by three different attribute
+    // ranges. The whole character must take the attributes of its final part (blue), regardless of the
+    // boundaries falling inside it.
+    let mut rope = test_rope("a\u{20ac}b");
+    let red      = lato_attribute((1.0, 0.0, 0.0, 1.0));
+    let green    = lato_attribute((0.0, 1.0, 0.0, 1.0));
+    let blue     = lato_attribute((0.0, 0.0, 1.0, 1.0));
+    rope.set_attributes(0..2, red);   // 'a' + first byte of '€'
+    rope.set_attributes(2..3, green); // second byte of '€'
+    rope.set_attributes(3..5, blue);  // final byte of '€' + 'b'
+
+    let mut cache = test_layout_cache();
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // The character is formatted with the attributes on its final byte, so '€' goes with the blue range
+    assert_eq!(cache.lines.len(), 1);
+    assert_eq!(cache.lines[0].range, 0..5);
+    assert_eq!(cache.lines[0].runs.len(), 2);
+    assert_eq!(cache.lines[0].runs[0].range, 0..1);
+    assert_eq!(cache.lines[0].runs[0].color, Color::Rgba(1.0, 0.0, 0.0, 1.0));
+    assert_eq!(cache.lines[0].runs[1].range, 1..5);
+    assert_eq!(cache.lines[0].runs[1].color, Color::Rgba(0.0, 0.0, 1.0, 1.0));
+}
+
+#[test]
+fn test_empty_rope() {
+    let mut cache = test_layout_cache();
+
+    let rope = RichText::new();
+    cache.layout(&rope, 1000.0, 18.0);
+
+    assert_eq!(cache.lines.len(), 0);
+    assert_eq!(cache.size(), (0.0, 0.0));
+
+    let mut drawing = vec![];
+    cache.draw(&mut drawing, (0.0, 0.0));
+    assert!(drawing.is_empty());
+}
