@@ -448,13 +448,12 @@ impl RichTextLayoutCache {
         // Find the first line that could be visible. The lines are laid out top to bottom, so their tops
         // decrease monotonically (each line's top is the negated total height of the lines before it, and the
         // heights are non-negative): the first line whose top is at or below the top of the region is the first
-        // line that starts within the region (or below it, in which case nothing after it is visible either). This is a binary search over the running
-        // height totals rather than a walk from the start.
+        // line that starts within the region (or below it, in which case nothing after it is visible either).
+        // This is a binary search over the running height totals rather than a walk from the start.
         //
-        // (The search uses the line's top rather than its bottom because the top is guaranteed to be monotonic,
-        // whereas the bottom — `top - height` — is not if a line is much shorter than the line before it. A line
-        // *before* the one found can still reach down into the region if it's tall, so the start is wound back
-        // below to include any such lines.)
+        // The line *before* the one found starts above the region but can still reach down into it, so the start
+        // is wound back below to include it. (The lines are contiguous, so this normally steps back exactly one
+        // line: the line containing the top of the region.)
         let start_line = if region.is_some() {
             let mut start = self.lines.partition_point(|line| line.top() > region_top);
 
