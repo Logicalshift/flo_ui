@@ -70,6 +70,13 @@ fn main() {
                 gc.layer(LayerId(0));
                 gc.clear_layer();
 
+                // Apply the font setup before the text. This is kept separate from the glyph drawing so that
+                // several sessions that share the same font cache can each make sure the fonts they need are
+                // defined before their own text is rendered (taking the setup consumes it, so the caller is
+                // responsible for rendering it next)
+                let font_setup = fonts.lock().unwrap().take_pending_setup();
+                gc.draw_list(font_setup);
+
                 // Append the drawing instructions for the heading and the body, and draw them
                 let mut drawing = vec![];
                 heading_layout.draw(&mut drawing, (100.0, 920.0));

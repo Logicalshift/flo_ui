@@ -362,7 +362,7 @@ impl RichTextLayoutCache {
     ///
     pub fn new(fonts: Arc<Mutex<RichTextFontCache>>) -> Self {
         Self {
-            fonts,
+            fonts:          fonts,
             rope:           RichText::new(),
             lines:          vec![],
             claimed_fonts:  vec![],
@@ -586,21 +586,20 @@ impl RichTextLayoutCache {
     ///
     /// The `origin` is the position of the top left corner of the laid out text.
     ///
-    /// Any font setup actions that are pending in the font cache are included in the drawing (and removed from
-    /// the cache): they must be performed before the text can be rendered.
+    /// This does not include the font setup actions required to load the fonts into the renderer: callers should
+    /// take those separately from the font cache with `RichTextFontCache::take_pending_setup()` (they need to be
+    /// applied before the text is rendered, and the ordering can matter when several sessions share the same font
+    /// cache).
     ///
     pub fn draw(&self, drawing: &mut Vec<Draw>, origin: (f32, f32)) {
         if self.lines.is_empty() {
             return;
         }
 
-        let mut fonts = self.fonts.lock().unwrap();
+        let fonts = self.fonts.lock().unwrap();
 
         // The fonts are loaded into the font cache's namespace, so make sure that namespace is active
         drawing.push(Draw::Namespace(fonts.namespace()));
-
-        // Include any pending font setup actions (these are removed from the cache: they only need to be performed once)
-        drawing.extend(fonts.take_pending_setup());
 
         // Draw the glyphs for each run on each line
         for line in &self.lines {
@@ -807,17 +806,22 @@ mod test {
         assert!(cache.size().0 > 0.0);
         assert!(cache.size().1 > 0.0);
 
-        // Drawing should produce the namespace, the font setup, the fill colour and the glyphs
+        // Drawing should produce the namespace, the fill colour and the glyphs, but not the font setup
+        // (which is retrieved separately)
         let mut drawing = vec![];
         cache.draw(&mut drawing, (0.0, 0.0));
 
         assert!(matches!(drawing[0], Draw::Namespace(_)));
-        assert!(drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
+        assert!(!drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
         assert!(drawing.iter().any(|draw| matches!(draw, Draw::FillColor(_))));
         assert!(drawing.iter().any(|draw| match draw {
             Draw::Font(_, FontOp::DrawGlyphs(glyphs))    => glyphs.len() > 0,
             _                                            => false,
         }));
+
+        // The font setup is produced separately by the font cache (and it can still be taken after drawing)
+        let setup = cache.fonts.lock().unwrap().take_pending_setup();
+        assert!(setup.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
     }
 
     #[test]
@@ -918,7 +922,7 @@ mod test {
     }
 
     #[test]
-    fn test_font_setup_only_included_once() {
+    fn test_font_setup_is_taken_once() {
         let mut cache = test_layout_cache();
 
         let mut rope = test_rope("Hello");
@@ -926,15 +930,17 @@ mod test {
 
         cache.layout(&rope, 1000.0, 18.0);
 
-        // The first drawing should include the font setup
-        let mut drawing = vec![];
-        cache.draw(&mut drawing, (0.0, 0.0));
-        assert!(drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
-
-        // Subsequent drawings should not (the setup actions are removed from the cache once they've been handed out)
+        // The font setup is not included in the drawing (it's taken separately)
         let mut drawing = vec![];
         cache.draw(&mut drawing, (0.0, 0.0));
         assert!(!drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
+
+        // Taking the setup removes it from the cache (the caller is assumed to perform these actions next)
+        let first_setup = cache.fonts.lock().unwrap().take_pending_setup();
+        assert!(first_setup.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
+
+        let second_setup = cache.fonts.lock().unwrap().take_pending_setup();
+        assert!(second_setup.is_empty());
     }
 
     #[test]

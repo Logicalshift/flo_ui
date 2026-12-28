@@ -217,7 +217,8 @@ impl RichTextFontCache {
     /// Takes the drawing actions that are required to load the fonts in this cache into the renderer
     ///
     /// These actions must be performed before rendering any text that relies on this cache. The actions are
-    /// removed from the cache (they only need to be performed once).
+    /// removed from the cache: once they have been read, the cache assumes they will be the next actions performed
+    /// (so the caller must render them, or the font definitions will never reach the renderer).
     ///
     pub fn take_pending_setup(&mut self) -> Vec<Draw> {
         mem::take(&mut self.pending_setup)
