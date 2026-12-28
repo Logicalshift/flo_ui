@@ -1,3 +1,5 @@
+use super::shaped_token_cache::ShapedTokenCache;
+
 use flo_draw::canvas::*;
 
 use std::collections::{HashMap};
@@ -17,6 +19,9 @@ pub struct LoadedFont {
 
     /// The font face itself (used for measuring text and generating glyphs)
     face: Arc<CanvasFontFace>,
+
+    /// The tokens that have been shaped with this font (shared by every clone of this font)
+    shaped_tokens: Arc<ShapedTokenCache>,
 }
 
 impl LoadedFont {
@@ -37,6 +42,12 @@ impl LoadedFont {
     ///
     #[inline]
     pub fn face(&self) -> &Arc<CanvasFontFace> { &self.face }
+
+    ///
+    /// The cache of tokens that have been shaped with this font
+    ///
+    #[inline]
+    pub(super) fn shaped_tokens(&self) -> &ShapedTokenCache { &self.shaped_tokens }
 }
 
 ///
@@ -164,9 +175,10 @@ impl RichTextFontCache {
 
         // Store the font in the cache
         let font = LoadedFont {
-            spec: spec,
-            id:   id,
-            face: face,
+            spec:           spec,
+            id:             id,
+            face:           face,
+            shaped_tokens:  Arc::new(ShapedTokenCache::new()),
         };
 
         self.loaded_fonts.insert(font.spec.clone(), font.clone());

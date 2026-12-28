@@ -63,7 +63,19 @@ pub(super) fn tokenize(text: &str) -> impl Iterator<Item = (Range<usize>, TextTo
 ///
 /// Lays out a token of text, returning its glyphs (positioned relative to the baseline) and the width that it occupies
 ///
+/// Shaped tokens are cached with the font, so a token that has been laid out before at the same em size isn't
+/// shaped again.
+///
 pub(super) fn layout_token(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<GlyphPosition>, f32) {
+    font.shaped_tokens().shape_token(text, em_size, || shape_token(font, text, em_size))
+}
+
+///
+/// Shapes a token of text with the font, returning its glyphs and width
+///
+/// (`layout_token()` should be used instead so that the result is cached)
+///
+fn shape_token(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<GlyphPosition>, f32) {
     let mut layout = CanvasFontLineLayout::with_font_face(font.face(), em_size);
     layout.add_text(text);
 

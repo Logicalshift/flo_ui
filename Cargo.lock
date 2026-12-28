@@ -969,7 +969,7 @@ dependencies = [
 [[package]]
 name = "flo_canvas"
 version = "0.4.0"
-source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#54f5a07b90f824f441fbc250d2eaa14589ef40b2"
+source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#750e366461436bd5be77b85bbd31b75c7c6e9293"
 dependencies = [
  "allsorts",
  "desync",
@@ -994,7 +994,7 @@ dependencies = [
 [[package]]
 name = "flo_canvas_events"
 version = "0.4.0"
-source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#54f5a07b90f824f441fbc250d2eaa14589ef40b2"
+source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#750e366461436bd5be77b85bbd31b75c7c6e9293"
 dependencies = [
  "flo_canvas",
  "flo_render",
@@ -1016,7 +1016,7 @@ dependencies = [
 [[package]]
 name = "flo_draw"
 version = "0.4.0"
-source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#54f5a07b90f824f441fbc250d2eaa14589ef40b2"
+source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#750e366461436bd5be77b85bbd31b75c7c6e9293"
 dependencies = [
  "desync",
  "flo_binding",
@@ -1045,7 +1045,7 @@ dependencies = [
 [[package]]
 name = "flo_render"
 version = "0.4.0"
-source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#54f5a07b90f824f441fbc250d2eaa14589ef40b2"
+source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#750e366461436bd5be77b85bbd31b75c7c6e9293"
 dependencies = [
  "bindgen",
  "core-foundation 0.10.1",
@@ -1058,7 +1058,7 @@ dependencies = [
 [[package]]
 name = "flo_render_canvas"
 version = "0.4.0"
-source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#54f5a07b90f824f441fbc250d2eaa14589ef40b2"
+source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#750e366461436bd5be77b85bbd31b75c7c6e9293"
 dependencies = [
  "desync",
  "flo_canvas",
@@ -1073,7 +1073,7 @@ dependencies = [
 [[package]]
 name = "flo_render_gl_offscreen"
 version = "0.4.0"
-source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#54f5a07b90f824f441fbc250d2eaa14589ef40b2"
+source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#750e366461436bd5be77b85bbd31b75c7c6e9293"
 dependencies = [
  "bindgen",
  "cgl",
@@ -1085,7 +1085,7 @@ dependencies = [
 [[package]]
 name = "flo_render_software"
 version = "0.4.0"
-source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#54f5a07b90f824f441fbc250d2eaa14589ef40b2"
+source = "git+https://github.com/Logicalshift/flo_draw?branch=v0.4#750e366461436bd5be77b85bbd31b75c7c6e9293"
 dependencies = [
  "base64",
  "flo_canvas",
