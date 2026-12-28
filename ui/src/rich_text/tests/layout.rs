@@ -32,11 +32,13 @@ fn test_basic_layout() {
     assert!(cache.size().1 > 0.0);
 
     // Drawing should produce the namespace, the fill colour and the glyphs, but not the font setup
-    // (which is retrieved separately)
+    // (which is retrieved separately). It's wrapped in PushState/PopState so the namespace is restored afterwards.
     let mut drawing = vec![];
     cache.draw(&mut drawing, (0.0, 0.0), None);
 
-    assert!(matches!(drawing[0], Draw::Namespace(_)));
+    assert!(matches!(drawing[0], Draw::PushState));
+    assert!(matches!(drawing[1], Draw::Namespace(_)));
+    assert!(matches!(drawing.last(), Some(Draw::PopState)));
     assert!(!drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
     assert!(drawing.iter().any(|draw| matches!(draw, Draw::FillColor(_))));
     assert!(drawing.iter().any(|draw| match draw {

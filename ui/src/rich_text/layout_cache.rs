@@ -415,6 +415,9 @@ impl RichTextLayoutCache {
     /// totals, so drawing a small region of a very long layout only touches the lines in (and around) that
     /// region rather than the whole layout.
     ///
+    /// The drawing is wrapped in `PushState`/`PopState`, so the namespace it selects for the fonts (along with the
+    /// fill colour it sets for each run) doesn't leak into whatever the caller draws afterwards.
+    ///
     /// This does not include the font setup actions required to load the fonts into the renderer: callers should
     /// take those separately from the font cache with `RichTextFontCache::take_pending_setup()` (they need to be
     /// applied before the text is rendered, and the ordering can matter when several sessions share the same font
@@ -427,7 +430,9 @@ impl RichTextLayoutCache {
 
         let fonts = self.fonts.lock().unwrap();
 
-        // The fonts are loaded into the font cache's namespace, so make sure that namespace is active
+        // The fonts are loaded into the font cache's namespace, so make sure that namespace is active. The state is
+        // pushed first so that the caller's namespace (and fill colour) is restored once the text has been drawn.
+        drawing.push(Draw::PushState);
         drawing.push(Draw::Namespace(fonts.namespace()));
 
         // The region is given in the layout's own coordinates (the top of the layout is 0 and lines run
@@ -509,6 +514,9 @@ impl RichTextLayoutCache {
                 )));
             }
         }
+
+        // Restore the namespace and fill colour that were active before the text was drawn
+        drawing.push(Draw::PopState);
     }
 
     ///
