@@ -101,3 +101,27 @@ pub(super) fn random_cell(rand: &mut impl FnMut() -> usize) -> u8 {
         _ => b'a' + (rand() % 26) as u8,
     }
 }
+
+///
+/// Asserts that two layouts are identical (used to check that an incremental update matches a full re-layout)
+///
+pub(super) fn assert_layouts_match(actual: &RichTextLayoutCache, expected: &RichTextLayoutCache, context: &str) {
+    assert_eq!(actual.lines.len(), expected.lines.len(), "{}", context);
+    assert_eq!(actual.size(), expected.size(), "{}", context);
+
+    for (actual, expected) in actual.lines.iter().zip(expected.lines.iter()) {
+        assert_eq!(actual.range, expected.range, "{}", context);
+        assert_eq!(actual.y_offset, expected.y_offset, "{}", context);
+        assert_eq!(actual.baseline, expected.baseline, "{}", context);
+        assert_eq!(actual.width, expected.width, "{}", context);
+        assert_eq!(actual.height, expected.height, "{}", context);
+        assert_eq!(actual.runs.len(), expected.runs.len(), "{}", context);
+
+        for (actual_run, expected_run) in actual.runs.iter().zip(expected.runs.iter()) {
+            assert_eq!(actual_run.range, expected_run.range, "{}", context);
+            assert_eq!(actual_run.font, expected_run.font, "{}", context);
+            assert_eq!(actual_run.color, expected_run.color, "{}", context);
+            assert_eq!(actual_run.glyphs, expected_run.glyphs, "{}", context);
+        }
+    }
+}

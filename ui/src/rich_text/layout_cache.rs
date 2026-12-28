@@ -118,37 +118,90 @@ impl RichTextLayoutCache {
     }
 
     ///
-    /// Applies an editing action to the laid out rope, updating the layout to reflect the change
+    /// Applies a batch of editing actions to the laid out rope, updating the layout to reflect the changes
     ///
-    /// The action is applied to the rope that this layout is based on (see `rope()`), and the layout is updated
-    /// accordingly. Only the parts of the layout that are affected by the action are re-laid out: the lines that
-    /// come before the change are kept as they are (their glyphs aren't regenerated).
+    /// The actions are applied to the rope that this layout is based on (see `rope()`) in the order they are
+    /// supplied, exactly as if `edit()` were called on the rope for each one, and the layout is updated once for
+    /// the whole batch. Only the parts of the layout that are affected by the batch are re-laid out: the lines
+    /// that come before the first change are kept as they are (their glyphs aren't regenerated), and the part of
+    /// the old layout that comes after the last change is re-used.
+    ///
+    /// Accepting an iterator means the caller decides how to batch the changes (eg, applying all of the edits
+    /// received during a frame in one go). This matters because a single re-layout is done for the whole batch, so
+    /// the region affected by several edits in the same area is only laid out once rather than once per action.
     ///
     /// If there's nothing laid out yet, the whole rope is re-laid out instead.
     ///
     /// This is the incremental counterpart to `layout()`: use `layout()` to (re)calculate the whole layout and
     /// `apply_action()` to keep it up to date as the rope changes.
     ///
-    pub fn apply_action(&mut self, action: RopeAction<u8, RichTextAttribute>) {
-        // The range of cells that the action affects, in the coordinates of the rope that was laid out
-        let range = match &action {
-            RopeAction::Replace(range, _)               => range.clone(),
-            RopeAction::SetAttributes(range, _)         => range.clone(),
-            RopeAction::ReplaceAttributes(range, _, _)  => range.clone(),
-        };
+    pub fn apply_action<I>(&mut self, actions: I)
+    where
+        I: IntoIterator<Item = RopeAction<u8, RichTextAttribute>>,
+    {
+        // Apply each action to the stored rope, tracking the region that the batch affects
+        let old_len         = self.rope.len();
+        let mut first_pos   = None;
+        let mut dirty_end   = 0;
 
-        // Find the first line that the action could affect and the position to re-layout from
-        match self.find_relayout_start(range.start) {
+        for action in actions {
+            // Find the range that this action affects, clamped to the current rope
+            let range = match &action {
+                RopeAction::Replace(range, _)               => range.clone(),
+                RopeAction::SetAttributes(range, _)         => range.clone(),
+                RopeAction::ReplaceAttributes(range, _, _)  => range.clone(),
+            };
+
+            let current_len = self.rope.len();
+            let start       = range.start.min(current_len);
+            let end         = range.end.max(start).min(current_len);
+
+            // How long the affected region becomes, and how far that shifts the text after it
+            let new_len = match &action {
+                RopeAction::Replace(_, cells)               => cells.len(),
+                RopeAction::ReplaceAttributes(_, cells, _)  => cells.len(),
+                RopeAction::SetAttributes(_, _)             => end - start,
+            };
+            let delta   = new_len as i64 - (end - start) as i64;
+
+            // Track the earliest affected position and the end of the dirty region after the batch. The earliest
+            // position is used in the coordinates of the rope that was laid out: nothing before the leftmost
+            // change can have been shifted by an earlier action, so the minimum start is at or before every
+            // change that has been applied.
+            first_pos = Some(first_pos.map_or(start, |pos: usize| pos.min(start)));
+
+            if dirty_end <= start {
+                // The change is after everything that is already dirty (or nothing is dirty yet)
+                dirty_end = dirty_end.max(start + new_len);
+            } else if dirty_end >= end {
+                // The change is before the dirty region, which moves by the change in length
+                dirty_end = (dirty_end as i64 + delta) as usize;
+            } else {
+                // The change overlaps the end of the dirty region, so the dirty region ends with the replacement
+                dirty_end = start + new_len;
+            }
+
+            // Apply the action to the stored rope
+            self.rope.edit(action);
+        }
+
+        // Nothing to do if no actions were supplied (and `first_pos` would otherwise be meaningless)
+        let Some(first_pos) = first_pos else { return; };
+
+        // How far the end of the rope moved, and the first position in the new rope that is past the changes
+        let delta       = self.rope.len() as i64 - old_len as i64;
+        let edit_end    = dirty_end;
+
+        // Find the first line that the batch could affect and the position to re-layout from
+        match self.find_relayout_start(first_pos) {
             // The text before the first affected line is unaffected, so re-layout from that line and keep the
             // lines before it
             Some((start_line, pos)) => {
-                self.relayout_from(start_line, pos, action);
+                self.relayout_from(start_line, pos, delta, edit_end);
             },
 
-            // There's nothing laid out yet, so apply the action and re-layout the whole rope
+            // There's nothing laid out yet, so re-layout the whole rope
             None => {
-                self.rope.edit(action);
-
                 let rope = mem::take(&mut self.rope);
                 let (max_width, em_size) = (self.max_width, self.em_size);
                 self.layout(&rope, max_width, em_size);
@@ -199,12 +252,14 @@ impl RichTextLayoutCache {
     ///
     /// Re-lays out the layout from the given line and position, keeping the lines before it
     ///
-    /// The action is applied to the stored rope before the affected part of the layout is recalculated. The
-    /// rest of the old layout is re-used once the re-layout reaches a line that starts where an old line after
-    /// the change starts (so an edit normally only re-shapes the line it's on and any following lines that are
+    /// The actions that this follows have already been applied to the stored rope. `delta` is how far the end of
+    /// the rope moved as a result, and `edit_end` is the first position in the new rope that is past the changes.
+    ///
+    /// The rest of the old layout is re-used once the re-layout reaches a line that starts where an old line after
+    /// the changes starts (so an edit normally only re-shapes the line it's on and any following lines that are
     /// affected by the re-wrap).
     ///
-    fn relayout_from(&mut self, start_line: usize, pos: usize, action: RopeAction<u8, RichTextAttribute>) {
+    fn relayout_from(&mut self, start_line: usize, pos: usize, delta: i64, edit_end: usize) {
         // Claim the fonts that are used by the lines that will be kept. This must happen before the existing
         // claims are released, so that the font IDs aren't re-used while the kept lines still refer to them.
         let kept_claims = claim_fonts_for_lines(&self.fonts, &self.lines[0..start_line]);
@@ -214,24 +269,8 @@ impl RichTextLayoutCache {
         // re-used, while the new layout is being generated.
         let old_claims = mem::take(&mut self.claimed_fonts);
 
-        // Find the range of the rope that the action affects, then apply it
-        let range = match &action {
-            RopeAction::Replace(range, _)               => range.clone(),
-            RopeAction::SetAttributes(range, _)         => range.clone(),
-            RopeAction::ReplaceAttributes(range, _, _)  => range.clone(),
-        };
-        let old_len = self.rope.len();
-
-        self.rope.edit(action);
-
-        // Work out how far the rope shifted, and the first position in the new rope that is past the change
-        let new_len         = self.rope.len();
-        let delta           = new_len as i64 - old_len as i64;
-        let old_edit_end    = range.end.min(old_len);
-        let edit_end        = (old_edit_end as i64 + delta) as usize;
-
         // Keep the lines before the first affected line, and remember the old lines that we might be able to
-        // re-use (in the coordinates of the rope before the action was applied)
+        // re-use (in the coordinates of the rope before the changes were applied)
         let mut lines: Vec<RichTextLayoutLine>      = self.lines.drain(..start_line).collect();
         let mut old_suffix: Vec<RichTextLayoutLine> = mem::take(&mut self.lines);
 

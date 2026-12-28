@@ -14,7 +14,7 @@ fn test_apply_action_replace() {
 
     // Replace 'world' with 'there'
     let action = RopeAction::Replace(6..11, b"there".to_vec());
-    cache.apply_action(action);
+    cache.apply_action(std::iter::once(action));
 
     // The text should now be 'Hello there' (still 11 cells)
     assert_eq!(cache.lines.len(), 1);
@@ -38,7 +38,7 @@ fn test_apply_action_set_attributes() {
 
     // Change the attributes of 'world'
     let action = RopeAction::SetAttributes(6..11, lato_attribute((1.0, 0.0, 0.0, 1.0)));
-    cache.apply_action(action);
+    cache.apply_action(std::iter::once(action));
 
     // The text should now be drawn in two runs (one for each colour)
     assert_eq!(cache.lines.len(), 1);
@@ -67,7 +67,7 @@ fn test_apply_action_matches_full_relayout() {
         cache.layout(&rope, 1000.0, 18.0);
 
         // Apply the action incrementally and keep a copy of the result
-        cache.apply_action(action.clone());
+        cache.apply_action(std::iter::once(action.clone()));
         let incremental_lines = cache.lines.clone();
         let incremental_size  = cache.size();
 
@@ -118,7 +118,7 @@ fn test_apply_action_matches_full_relayout_multiline() {
         assert!(cache.lines.len() > 1);
 
         // Apply the action incrementally and keep a copy of the result
-        cache.apply_action(action.clone());
+        cache.apply_action(std::iter::once(action.clone()));
         let incremental_lines = cache.lines.clone();
         let incremental_size  = cache.size();
 
@@ -208,7 +208,7 @@ fn test_apply_action_random_matches_full_relayout() {
 
         // Apply the action incrementally to the cache, and to the reference rope
         reference.edit(action.clone());
-        cache.apply_action(action.clone());
+        cache.apply_action(std::iter::once(action.clone()));
 
         // Lay the reference rope out from scratch
         full.layout(&reference, 120.0, 18.0);
@@ -253,7 +253,7 @@ fn test_apply_action_reuses_unchanged_suffix() {
 
     // Change the first line (same length, so the following lines don't move)
     let action = RopeAction::Replace(0..3, b"XXX".to_vec());
-    cache.apply_action(action.clone());
+    cache.apply_action(std::iter::once(action.clone()));
 
     assert_eq!(cache.lines.len(), 3);
 
@@ -292,7 +292,7 @@ fn test_apply_action_reuses_suffix_when_length_changes() {
 
     // Insert a cell at the end of the first line, so the following lines shift by one cell
     let action = RopeAction::Replace(3..3, b"Z".to_vec());
-    cache.apply_action(action.clone());
+    cache.apply_action(std::iter::once(action.clone()));
 
     assert_eq!(cache.lines.len(), 3);
 
@@ -331,7 +331,7 @@ fn test_apply_action_preserves_unaffected_lines() {
 
     // Apply an action that only affects the end of the text
     let action = RopeAction::Replace(rope.len() - 3..rope.len(), b"cat".to_vec());
-    cache.apply_action(action);
+    cache.apply_action(std::iter::once(action));
 
     // The first line should be untouched (same cells, metrics and glyphs)
     assert_eq!(cache.lines[0].range, first_line_before.range);
@@ -357,7 +357,7 @@ fn test_apply_action_append_and_remove() {
 
     // Appending text at the end should extend the layout
     let action = RopeAction::Replace(5..5, b" world".to_vec());
-    cache.apply_action(action);
+    cache.apply_action(std::iter::once(action));
     rope.edit(RopeAction::Replace(5..5, b" world".to_vec()));
 
     assert_eq!(cache.lines.len(), 1);
@@ -365,7 +365,7 @@ fn test_apply_action_append_and_remove() {
 
     // Removing that text should bring it back
     let action = RopeAction::Replace(5..11, vec![]);
-    cache.apply_action(action);
+    cache.apply_action(std::iter::once(action));
     rope.edit(RopeAction::Replace(5..11, vec![]));
 
     assert_eq!(cache.lines.len(), 1);
@@ -394,7 +394,7 @@ fn test_apply_action_before_first_rendered_cell() {
 
     // Give the previously skipped cells a bundled font, so that they should now be included in the layout
     let action = RopeAction::SetAttributes(0..2, red);
-    cache.apply_action(action.clone());
+    cache.apply_action(std::iter::once(action.clone()));
 
     let incremental_lines = cache.lines.clone();
     let incremental_size  = cache.size();
@@ -443,7 +443,7 @@ fn test_apply_action_before_first_rendered_cell_with_trailing_newline() {
     cache.rope                    = rope.clone();
 
     // The trailing empty line must not prevent the skipped prefix from being re-laid out
-    cache.apply_action(RopeAction::SetAttributes(0..2, red));
+    cache.apply_action(std::iter::once(RopeAction::SetAttributes(0..2, red)));
 
     assert_eq!(cache.lines.len(), 2);
     assert_eq!(cache.lines[0].range, 0..4);
@@ -451,4 +451,166 @@ fn test_apply_action_before_first_rendered_cell_with_trailing_newline() {
     assert_eq!(cache.lines[0].runs[0].range, 0..2);
     assert_eq!(cache.lines[0].runs[1].range, 2..3);
     assert_eq!(cache.lines[1].range, 0..0);
+}
+#[test]
+fn test_apply_action_batch_matches_full_relayout() {
+    // A whole batch of actions applied in one call must produce the same layout as applying the same actions one
+    // at a time, and as applying them all to the rope and re-laying it out from scratch.
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("The quick brown fox jumps over the lazy dog");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 160.0, 18.0);
+    assert!(cache.lines.len() > 1);
+
+    // Ranges are in the coordinates of the rope after the preceding actions in the batch, and the length changes
+    let actions = vec![
+        RopeAction::Replace(4..9, b"slow".to_vec()),
+        RopeAction::SetAttributes(0..3, lato_attribute((1.0, 0.0, 0.0, 1.0))),
+        RopeAction::Replace(20..23, b"cat".to_vec()),
+        RopeAction::Replace(rope.len() - 3..rope.len(), b"dogs".to_vec()),
+    ];
+
+    // Apply the batch to a cache that is laid out from the original rope
+    cache.apply_action(actions.clone());
+
+    // Apply the actions one at a time to a second cache (also laid out from the original rope)
+    let mut sequential = test_layout_cache();
+    let mut original    = rope.clone();
+    sequential.layout(&original, 160.0, 18.0);
+    for action in actions.clone() {
+        sequential.apply_action(std::iter::once(action));
+    }
+
+    // Apply all of the actions to the caller's rope and re-lay it out from scratch
+    let mut edited = original.clone();
+    for action in actions {
+        edited.edit(action);
+    }
+
+    let mut full = test_layout_cache();
+    full.layout(&edited, 160.0, 18.0);
+
+    assert_layouts_match(&sequential, &full, "batch matches one-at-a-time");
+    assert_layouts_match(&cache, &full, "batch matches full relayout");
+    assert_eq!(cache.rope().len(), edited.len());
+}
+
+#[test]
+fn test_apply_action_batch_reuses_unchanged_suffix() {
+    // A batch that only changes the start of the rope should still re-use the unchanged suffix
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("AAA\nBBB\nCCC");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+    assert_eq!(cache.lines.len(), 3);
+
+    // Put a sentinel glyph id on the last line so we can tell whether it was regenerated
+    let sentinel            = GlyphId(0x0bad_f00d);
+    let last_range_before   = cache.lines[2].range.clone();
+    cache.lines[2].runs[0].glyphs[0].id = sentinel;
+
+    // Insert a cell at the end of the first line and change the second line, so the last line only shifts
+    let actions = vec![
+        RopeAction::Replace(3..3, b"Z".to_vec()),
+        RopeAction::Replace(5..8, b"YYY".to_vec()),
+    ];
+    cache.apply_action(actions.clone());
+
+    assert_eq!(cache.lines.len(), 3);
+    assert_eq!(cache.lines[2].runs[0].glyphs[0].id, sentinel);
+    assert_eq!(cache.lines[2].range, (last_range_before.start + 1)..(last_range_before.end + 1));
+
+    // The reused layout should still match what a full re-layout produces (ignoring the sentinel glyph id)
+    for action in actions {
+        rope.edit(action);
+    }
+
+    let mut full = test_layout_cache();
+    full.layout(&rope, 1000.0, 18.0);
+
+    assert_eq!(cache.lines.len(), full.lines.len());
+    assert_eq!(cache.size(), full.size());
+    for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
+        assert_eq!(incremental.range, expected.range);
+        assert_eq!(incremental.y_offset, expected.y_offset);
+        assert_eq!(incremental.width, expected.width);
+        assert_eq!(incremental.height, expected.height);
+    }
+}
+
+#[test]
+fn test_apply_action_random_batch_matches_full_relayout() {
+    // Build batches of random edits (whose ranges are in the coordinates of the rope after the preceding edits in
+    // the batch) and check that applying the batch in one call matches a full re-layout. This exercises the
+    // dirty-region tracking used to decide where suffix re-use can start when there are several actions.
+    let mut state: u64 = 0xdead_beef_1234_5678;
+    let mut rand       = move || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 33) as usize
+    };
+
+    let black = lato_attribute((0.0, 0.0, 0.0, 1.0));
+    let red   = lato_attribute((1.0, 0.0, 0.0, 1.0));
+
+    for iteration in 0..20 {
+        // Start from a rope that wraps onto several lines
+        let mut reference = test_rope("The quick brown fox jumps over the lazy dog");
+        reference.set_attributes(0..reference.len(), black.clone());
+
+        let mut cache = test_layout_cache();
+        cache.layout(&reference, 120.0, 18.0);
+
+        // Build a batch of random actions, applying each to the reference rope as we go so the next range is valid
+        let mut actions = vec![];
+        for _ in 0..(1 + rand() % 5) {
+            let len = reference.len();
+
+            let action = match rand() % 3 {
+                0 => {
+                    let start       = if len == 0 { 0 } else { rand() % (len + 1) };
+                    let end         = start + if len > start { rand() % (len - start + 1) } else { 0 };
+                    let new_text: Vec<u8> = (0..rand() % 5).map(|_| random_cell(&mut rand)).collect();
+                    RopeAction::Replace(start..end, new_text)
+                },
+
+                1 => {
+                    if len == 0 {
+                        RopeAction::SetAttributes(0..0, red.clone())
+                    } else {
+                        let start = rand() % len;
+                        let end   = start + 1 + rand() % (len - start);
+                        RopeAction::SetAttributes(start..end, red.clone())
+                    }
+                },
+
+                _ => {
+                    let color = if rand() % 2 == 0 { red.clone() } else { black.clone() };
+
+                    if len == 0 {
+                        RopeAction::ReplaceAttributes(0..0, vec![], color)
+                    } else {
+                        let start       = rand() % len;
+                        let end         = start + 1 + rand() % (len - start);
+                        let cells: Vec<u8> = (start..end).map(|_| random_cell(&mut rand)).collect();
+                        RopeAction::ReplaceAttributes(start..end, cells, color)
+                    }
+                },
+            };
+
+            reference.edit(action.clone());
+            actions.push(action);
+        }
+
+        // Apply the whole batch in one call, then compare against a full re-layout
+        cache.apply_action(actions.clone());
+
+        let mut full = test_layout_cache();
+        full.layout(&reference, 120.0, 18.0);
+
+        assert_layouts_match(&cache, &full, &format!("iteration {} actions {:?}", iteration, actions));
+    }
 }
