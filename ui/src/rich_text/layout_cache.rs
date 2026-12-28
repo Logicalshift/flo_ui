@@ -412,7 +412,7 @@ impl RichTextLayoutCache {
         let mut line                            = LineLayoutState::new(0.0);
 
         // Lay out the text in the rope
-        layout_range(&self.fonts, &mut self.claimed_fonts, rope, 0, &mut line, &mut lines, max_width, em_size);
+        let _ = layout_range(&self.fonts, &mut self.claimed_fonts, rope, 0, &mut line, &mut lines, max_width, em_size, None);
 
         // Finish the last line (if there's anything to show)
         if line.has_content || !lines.is_empty() {
@@ -513,72 +513,100 @@ impl RichTextLayoutCache {
     ///
     /// Re-lays out the layout from the given line and position, keeping the lines before it
     ///
-    /// The action is applied to the stored rope before the affected part of the layout is recalculated.
+    /// The action is applied to the stored rope before the affected part of the layout is recalculated. The
+    /// rest of the old layout is re-used once the re-layout reaches a line that starts where an old line after
+    /// the change starts (so an edit normally only re-shapes the line it's on and any following lines that are
+    /// affected by the re-wrap).
     ///
     fn relayout_from(&mut self, start_line: usize, pos: usize, action: RopeAction<u8, RichTextAttribute>) {
         // Claim the fonts that are used by the lines that will be kept. This must happen before the existing
         // claims are released, so that the font IDs aren't re-used while the kept lines still refer to them.
-        let kept_claims = self.claim_kept_fonts(0..start_line);
+        let kept_claims = claim_fonts_for_lines(&self.fonts, &self.lines[0..start_line]);
 
-        // Release the fonts that were claimed by the previous layout
-        self.release_fonts();
+        // Take the claims made by the previous layout out of the cache. They're released at the end (once the new
+        // layout has claimed its own fonts) so that fonts used by re-used lines stay alive, and their IDs aren't
+        // re-used, while the new layout is being generated.
+        let old_claims = mem::take(&mut self.claimed_fonts);
 
-        // Apply the action to the stored rope
+        // Find the range of the rope that the action affects, then apply it
+        let range = match &action {
+            RopeAction::Replace(range, _)               => range.clone(),
+            RopeAction::SetAttributes(range, _)         => range.clone(),
+            RopeAction::ReplaceAttributes(range, _, _)  => range.clone(),
+        };
+        let old_len = self.rope.len();
+
         self.rope.edit(action);
 
-        // The top of the first affected line, relative to the previous line: the lines before it are unchanged,
-        // so their heights are unchanged (this only needs the height of the last kept line, not a sum over all
-        // of them)
-        let start_offset = if start_line == 0 {
-            0.0
+        // Work out how far the rope shifted, and the first position in the new rope that is past the change
+        let new_len         = self.rope.len();
+        let delta           = new_len as i64 - old_len as i64;
+        let old_edit_end    = range.end.min(old_len);
+        let edit_end        = (old_edit_end as i64 + delta) as usize;
+
+        // Keep the lines before the first affected line, and remember the old lines that we might be able to
+        // re-use (in the coordinates of the rope before the action was applied)
+        let mut lines: Vec<RichTextLayoutLine>      = self.lines.drain(..start_line).collect();
+        let mut old_suffix: Vec<RichTextLayoutLine> = mem::take(&mut self.lines);
+
+        // The first affected line is positioned relative to the last line that was kept
+        let start_offset    = lines.last().map(|line| -line.height).unwrap_or(0.0);
+        let mut line        = LineLayoutState::new(start_offset);
+
+        // Re-lay out the affected part of the rope, stopping early if we reach a point where the old layout can
+        // be re-used
+        let mut reuse       = SuffixReuse::new(&old_suffix, delta, edit_end);
+        let reuse_index     = layout_range(&self.fonts, &mut self.claimed_fonts, &self.rope, pos, &mut line, &mut lines, self.max_width, self.em_size, Some(&mut reuse));
+
+        drop(reuse);
+
+        let mut reused_claims: Vec<LoadedFont> = vec![];
+
+        if let Some(reuse_index) = reuse_index {
+            // The rest of the old layout can be used as-is: take it out and claim the fonts it uses (the old
+            // claims are still held, so the font IDs are still valid)
+            let mut reused  = old_suffix.split_off(reuse_index);
+            reused_claims   = claim_fonts_for_lines(&self.fonts, &reused);
+
+            // The first re-used line is positioned relative to the last line that was laid out
+            if let Some(first) = reused.first_mut() {
+                first.y_offset = lines.last().map(|line| -line.height).unwrap_or(0.0);
+            }
+
+            // The re-used lines are still in the coordinates of the rope before the action was applied, so shift
+            // them to match the edited rope
+            for reused_line in &mut reused {
+                reused_line.range = shift_range(&reused_line.range, delta);
+
+                for run in &mut reused_line.runs {
+                    run.range = shift_range(&run.range, delta);
+                }
+            }
+
+            lines.extend(reused);
         } else {
-            -self.lines[start_line - 1].height
-        };
-
-        // Keep the lines before the first affected line and re-layout the rest
-        let mut lines: Vec<RichTextLayoutLine> = self.lines.drain(..start_line).collect();
-        let mut line = LineLayoutState::new(start_offset);
-        layout_range(&self.fonts, &mut self.claimed_fonts, &self.rope, pos, &mut line, &mut lines, self.max_width, self.em_size);
-
-        // Finish the last line (if there's anything to show)
-        if line.has_content || !lines.is_empty() {
-            lines.push(line.finish(self.max_width, self.em_size));
+            // Finish the last line (if there's anything to show)
+            if line.has_content || !lines.is_empty() {
+                lines.push(line.finish(self.max_width, self.em_size));
+            }
         }
 
         // Store the layout
         self.lines = lines;
 
-        // The fonts claimed for the kept lines are re-claimed on top of the fonts claimed by the re-layout
+        // The fonts claimed for the kept and re-used lines are added on top of the fonts claimed by the re-layout
         self.claimed_fonts.extend(kept_claims);
+        self.claimed_fonts.extend(reused_claims);
 
-        // Calculate the size of the laid out text
-        self.update_size();
-    }
-
-    ///
-    /// Claims the fonts that are used by the given range of laid out lines
-    ///
-    /// Each font is claimed once (the same font may be used by several runs).
-    ///
-    fn claim_kept_fonts(&mut self, kept_range: Range<usize>) -> Vec<LoadedFont> {
-        let mut kept_claims: Vec<LoadedFont>    = vec![];
-        let mut claimed_ids: HashSet<FontId>    = HashSet::new();
-
-        let Ok(mut fonts) = self.fonts.lock() else {
-            return kept_claims;
-        };
-
-        for line in &self.lines[kept_range] {
-            for run in &line.runs {
-                if claimed_ids.insert(run.font) {
-                    if let Some(font) = fonts.claim(run.font) {
-                        kept_claims.push(font);
-                    }
-                }
+        // Release the claims made by the previous layout now that the new layout has its own claims
+        if let Ok(mut fonts) = self.fonts.lock() {
+            for font in old_claims {
+                fonts.release(&font);
             }
         }
 
-        kept_claims
+        // Calculate the size of the laid out text
+        self.update_size();
     }
 
     ///
@@ -699,6 +727,114 @@ fn char_end_after(rope: &RichText, pos: usize) -> usize {
     end
 }
 
+//
+/// Describes the part of an old layout that can be re-used after an edit
+///
+/// When a `RopeAction` only changes part of a rope, everything after the change is identical (but shifted if the
+/// length changed). Once a re-layout reaches a line that starts at the same place as a line in the old layout (and
+/// that line is entirely after the change), the rest of the old layout can be re-used rather than re-shaped.
+///
+struct SuffixReuse<'a> {
+    /// The old lines that can potentially be re-used (in the coordinates of the rope before the action)
+    old_lines:  &'a [RichTextLayoutLine],
+
+    /// The number of cells that the rope grew by (negative if it shrank)
+    delta:      i64,
+
+    /// The first position in the new rope that is past the part of the rope that changed
+    edit_end:   usize,
+
+    /// The next old line that could be re-used (advanced as the layout proceeds: both this and the position
+    /// being laid out only ever move forwards)
+    candidate:  usize,
+}
+
+impl<'a> SuffixReuse<'a> {
+    ///
+    /// Creates a re-use state for the old lines after an edit
+    ///
+    fn new(old_lines: &'a [RichTextLayoutLine], delta: i64, edit_end: usize) -> Self {
+        Self { old_lines, delta, edit_end, candidate: 0 }
+    }
+
+    ///
+    /// If a line starting at the given position in the new rope would be laid out exactly like an old line,
+    /// returns the index of that old line (so that it and everything after it can be re-used)
+    ///
+    fn find(&mut self, new_start: usize) -> Option<usize> {
+        // Nothing before the end of the change can be re-used
+        if new_start < self.edit_end {
+            return None;
+        }
+
+        // Advance past the old lines that start before the position we've reached
+        while self.candidate < self.old_lines.len() {
+            let line        = &self.old_lines[self.candidate];
+            let is_empty    = line.range.end <= line.range.start;
+            let old_start   = line.range.start as i64 + self.delta;
+
+            // Empty lines (eg, the final line after a trailing newline) don't have a meaningful start position
+            if is_empty || old_start < new_start as i64 {
+                self.candidate += 1;
+            } else {
+                break;
+            }
+        }
+
+        // The old layout can be re-used from the candidate if it starts exactly where the new line does
+        let line = self.old_lines.get(self.candidate)?;
+
+        if line.range.end > line.range.start && line.range.start as i64 + self.delta == new_start as i64 {
+            Some(self.candidate)
+        } else {
+            None
+        }
+    }
+}
+
+///
+/// Shifts a range of cells to account for an edit that changed the length of the rope
+///
+fn shift_range(range: &Range<usize>, delta: i64) -> Range<usize> {
+    // Empty ranges (eg, the final empty line) don't have a meaningful position, so they're left alone
+    if range.end <= range.start {
+        return range.clone();
+    }
+
+    let start = range.start as i64 + delta;
+    let end   = range.end as i64 + delta;
+
+    debug_assert!(start >= 0 && end >= 0, "Re-used range shifted before the start of the rope");
+
+    start as usize..end as usize
+}
+
+///
+/// Claims the fonts that are used by a set of laid out lines
+///
+/// Each font is claimed once (the same font may be used by several runs).
+///
+fn claim_fonts_for_lines(fonts: &Arc<Mutex<RichTextFontCache>>, lines: &[RichTextLayoutLine]) -> Vec<LoadedFont> {
+    let mut claimed: Vec<LoadedFont>     = vec![];
+    let mut claimed_ids: HashSet<FontId> = HashSet::new();
+
+    let Ok(mut fonts) = fonts.lock() else {
+        return claimed;
+    };
+
+    for line in lines {
+        for run in &line.runs {
+            if claimed_ids.insert(run.font) {
+                if let Some(font) = fonts.claim(run.font) {
+                    claimed.push(font);
+                }
+            }
+        }
+    }
+
+    claimed
+}
+
 ///
 /// Lays out the text in a rope starting at the given position
 ///
@@ -717,7 +853,8 @@ fn layout_range(
     lines:          &mut Vec<RichTextLayoutLine>,
     max_width:      f32,
     em_size:        f32,
-) {
+    mut reuse:      Option<&mut SuffixReuse>,
+) -> Option<usize> {
     let rope_len = rope.len();
     let mut pos  = start_pos;
 
@@ -761,12 +898,18 @@ fn layout_range(
         let cells: Vec<u8>   = rope.read_cells(pos..extent_end).copied().collect();
         let text             = String::from_utf8_lossy(&cells);
 
-        // Lay out the text, wrapping it into lines as necessary
-        layout_text_run(line, lines, &font, *attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width);
+        // Lay out the text, wrapping it into lines as necessary (stopping if the rest of the old layout can be
+        // re-used from this point)
+        let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
+        if let Some(reuse_index) = layout_text_run(line, lines, &font, *attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width, reuse_ref) {
+            return Some(reuse_index);
+        }
 
         // Move to the next range (guarding against an empty extent so that we can't loop forever)
         pos = extent_end;
     }
+
+    None
 }
 
 ///
@@ -784,10 +927,20 @@ fn layout_text_run(
     cell_offset:    usize,
     em_size:        f32,
     max_width:      f32,
-) {
+    mut reuse:      Option<&mut SuffixReuse>,
+) -> Option<usize> {
     for (token_range, kind) in tokenize(text) {
         let token_text    = &text[token_range.clone()];
         let cell_range    = (cell_offset + token_range.start)..(cell_offset + token_range.end);
+
+        // If this token starts a new line, check whether the old layout can be re-used from this point
+        if !line.has_content {
+            if let Some(reuse) = reuse.as_mut() {
+                if let Some(reuse_index) = reuse.find(cell_offset + token_range.start) {
+                    return Some(reuse_index);
+                }
+            }
+        }
 
         match kind {
             TextTokenKind::Newline => {
@@ -822,6 +975,8 @@ fn layout_text_run(
             },
         }
     }
+
+    None
 }
 
 #[cfg(test)]
@@ -1453,6 +1608,85 @@ mod test {
             0 => b' ',
             1 => b'\n',
             _ => b'a' + (rand() % 26) as u8,
+        }
+    }
+
+    #[test]
+    fn test_apply_action_reuses_unchanged_suffix() {
+        let mut cache = test_layout_cache();
+
+        let mut rope = test_rope("AAA\nBBB\nCCC");
+        rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+        cache.layout(&rope, 1000.0, 18.0);
+        assert_eq!(cache.lines.len(), 3);
+
+        // Put a sentinel glyph id on the last line: if the suffix is re-used this survives, but if the line is
+        // re-laid out it gets the real glyph ids back
+        let sentinel = GlyphId(0x1234_5678);
+        cache.lines[2].runs[0].glyphs[0].id = sentinel;
+
+        // Change the first line (same length, so the following lines don't move)
+        let action = RopeAction::Replace(0..3, b"XXX".to_vec());
+        cache.apply_action(action.clone());
+
+        assert_eq!(cache.lines.len(), 3);
+
+        // The last line should have been re-used rather than regenerated
+        assert_eq!(cache.lines[2].runs[0].glyphs[0].id, sentinel);
+
+        // And the reused layout should still match a full re-layout
+        rope.edit(action);
+
+        let mut full = test_layout_cache();
+        full.layout(&rope, 1000.0, 18.0);
+
+        assert_eq!(cache.lines.len(), full.lines.len());
+        for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
+            assert_eq!(incremental.range, expected.range);
+            assert_eq!(incremental.y_offset, expected.y_offset);
+            assert_eq!(incremental.width, expected.width);
+            assert_eq!(incremental.height, expected.height);
+        }
+    }
+
+    #[test]
+    fn test_apply_action_reuses_suffix_when_length_changes() {
+        let mut cache = test_layout_cache();
+
+        let mut rope = test_rope("AAA\nBBB\nCCC");
+        rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+        cache.layout(&rope, 1000.0, 18.0);
+        assert_eq!(cache.lines.len(), 3);
+
+        // Put a sentinel glyph id on the last line (so we can tell whether it was reused)
+        let sentinel            = GlyphId(0x1234_5678);
+        let last_range_before   = cache.lines[2].range.clone();
+        cache.lines[2].runs[0].glyphs[0].id = sentinel;
+
+        // Insert a cell at the end of the first line, so the following lines shift by one cell
+        let action = RopeAction::Replace(3..3, b"Z".to_vec());
+        cache.apply_action(action.clone());
+
+        assert_eq!(cache.lines.len(), 3);
+
+        // The last line should have been reused, with its range shifted by the inserted cell
+        assert_eq!(cache.lines[2].runs[0].glyphs[0].id, sentinel);
+        assert_eq!(cache.lines[2].range, (last_range_before.start + 1)..(last_range_before.end + 1));
+
+        // And the reused layout should still match a full re-layout
+        rope.edit(action);
+
+        let mut full = test_layout_cache();
+        full.layout(&rope, 1000.0, 18.0);
+
+        assert_eq!(cache.lines.len(), full.lines.len());
+        for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
+            assert_eq!(incremental.range, expected.range);
+            assert_eq!(incremental.y_offset, expected.y_offset);
+            assert_eq!(incremental.width, expected.width);
+            assert_eq!(incremental.height, expected.height);
         }
     }
 
