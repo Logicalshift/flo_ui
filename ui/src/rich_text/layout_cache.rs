@@ -27,7 +27,7 @@ struct RichTextLayoutRun {
     /// The colour that this run is drawn in
     color: Color,
 
-    /// The glyphs in this run, positioned relative to the top left corner of the layout
+    /// The glyphs in this run, positioned relative to the baseline of the line that contains them
     glyphs: Vec<GlyphPosition>,
 }
 
@@ -43,7 +43,13 @@ struct RichTextLayoutLine {
     /// The range of cells in the rope that this line covers
     range: Range<usize>,
 
-    /// The y position of the baseline for this line, relative to the top of the layout
+    /// The y position of the top of this line, relative to the top of the previous line (0 for the first line)
+    ///
+    /// Storing the position relative to the previous line means that moving or re-flowing one line doesn't
+    /// require the glyphs on the following lines to be rewritten (only the chain of offsets changes).
+    y_offset: f32,
+
+    /// The y position of the baseline for this line, relative to the top of this line (ie, `-ascent`)
     baseline: f32,
 
     /// The width of this line: the x position of the right edge of its content after text alignment
@@ -60,10 +66,10 @@ struct RichTextLayoutLine {
 /// The state of a line that is being laid out
 ///
 struct LineLayoutState {
-    /// The y position of the top of this line, relative to the top of the layout
-    top: f32,
+    /// The y position of the top of this line, relative to the top of the previous line
+    y_offset: f32,
 
-    /// The y position of the baseline of this line, relative to the top of the layout
+    /// The y position of the baseline of this line, relative to the top of this line
     baseline: f32,
 
     /// The ascent of the tallest font on this line
@@ -95,9 +101,9 @@ impl LineLayoutState {
     ///
     /// Creates a new, empty line state with its top at the given position
     ///
-    fn new(top: f32) -> Self {
+    fn new(y_offset: f32) -> Self {
         Self {
-            top:            top,
+            y_offset:       y_offset,
             baseline:       0.0,
             ascent:         0.0,
             descent:        0.0,
@@ -113,8 +119,8 @@ impl LineLayoutState {
     ///
     /// Resets this line state to start a new line with its top at the given position
     ///
-    fn reset(&mut self, top: f32) {
-        self.top            = top;
+    fn reset(&mut self, y_offset: f32) {
+        self.y_offset       = y_offset;
         self.baseline       = 0.0;
         self.ascent         = 0.0;
         self.descent        = 0.0;
@@ -165,36 +171,26 @@ impl LineLayoutState {
             .unwrap_or((em_size * 0.8, em_size * -0.2, 0.0));
 
         if !self.has_content {
-            // This is the first text on the line: position the baseline so that the tops of the glyphs align with the top of the line
+            // This is the first text on the line
             self.ascent      = ascent;
             self.descent     = descent;
             self.line_gap    = line_gap;
-            self.baseline    = self.top - self.ascent;
             self.alignment   = alignment;
         } else {
-            // If this font is taller than the others on the line, move the existing glyphs down so that the
-            // tops of the text stay aligned
-            if ascent > self.ascent {
-                let delta = ascent - self.ascent;
-
-                for run in &mut self.runs {
-                    for glyph in &mut run.glyphs {
-                        glyph.location.1 -= delta;
-                    }
-                }
-
-                self.baseline -= delta;
-                self.ascent    = ascent;
-            }
-
+            // Use the tallest ascent and the deepest descent on the line for its metrics
+            self.ascent      = self.ascent.max(ascent);
             self.descent     = self.descent.min(descent);
             self.line_gap    = self.line_gap.max(line_gap);
         }
 
-        // Position the glyphs relative to the line
+        // The baseline is stored relative to the top of the line, so it moves down whenever a taller font
+        // increases the line's ascent. The glyphs are stored relative to the baseline, so the glyphs that are
+        // already on the line stay on the baseline and don't need to be rewritten when this happens.
+        self.baseline = -self.ascent;
+
+        // Position the glyphs horizontally within the line (they're already relative to the baseline)
         for glyph in glyphs.iter_mut() {
             glyph.location.0 += self.x_pos;
-            glyph.location.1 += self.baseline;
         }
 
         // Record the cells that this run covers
@@ -250,6 +246,7 @@ impl LineLayoutState {
 
         RichTextLayoutLine {
             range:        self.cell_range.take().unwrap_or(0..0),
+            y_offset:     self.y_offset,
             baseline:     self.baseline,
             width:        width,
             height:       self.height(em_size),
@@ -529,16 +526,18 @@ impl RichTextLayoutCache {
         // Apply the action to the stored rope
         self.rope.edit(action);
 
-        // The top of the first affected line: the lines before it are unchanged, so their heights are unchanged
-        let start_top = if start_line == 0 {
+        // The top of the first affected line, relative to the previous line: the lines before it are unchanged,
+        // so their heights are unchanged (this only needs the height of the last kept line, not a sum over all
+        // of them)
+        let start_offset = if start_line == 0 {
             0.0
         } else {
-            -self.lines[0..start_line].iter().map(|line| line.height).sum::<f32>()
+            -self.lines[start_line - 1].height
         };
 
         // Keep the lines before the first affected line and re-layout the rest
         let mut lines: Vec<RichTextLayoutLine> = self.lines.drain(..start_line).collect();
-        let mut line = LineLayoutState::new(start_top);
+        let mut line = LineLayoutState::new(start_offset);
         layout_range(&self.fonts, &mut self.claimed_fonts, &self.rope, pos, &mut line, &mut lines, self.max_width, self.em_size);
 
         // Finish the last line (if there's anything to show)
@@ -611,14 +610,21 @@ impl RichTextLayoutCache {
         // The fonts are loaded into the font cache's namespace, so make sure that namespace is active
         drawing.push(Draw::Namespace(fonts.namespace()));
 
-        // Draw the glyphs for each run on each line
+        // The lines store their position relative to the previous line, and their glyphs relative to their own
+        // baseline, so walk them while keeping track of the absolute position of each line
+        let mut line_top = origin.1;
+
         for line in &self.lines {
+            line_top += line.y_offset;
+
+            let baseline = line_top + line.baseline;
+
             for run in &line.runs {
                 drawing.push(Draw::FillColor(run.color));
                 drawing.push(Draw::Font(run.font, FontOp::DrawGlyphs(
                     run.glyphs.iter().map(|glyph| GlyphPosition {
                         id:         glyph.id,
-                        location:   (glyph.location.0 + origin.0, glyph.location.1 + origin.1),
+                        location:   (glyph.location.0 + origin.0, glyph.location.1 + baseline),
                         em_size:    glyph.em_size,
                     }).collect()
                 )));
@@ -788,10 +794,10 @@ fn layout_text_run(
                 // The newline is part of the current line (it's what terminates it)
                 line.extend_cell_range(cell_range);
 
-                // Finish this line and start a new one
-                let next_top    = line.top - line.height(em_size);
+                // Finish this line and start a new one (the next line's top is one line height below this one)
+                let next_offset = -line.height(em_size);
                 lines.push(line.finish(max_width, em_size));
-                line.reset(next_top);
+                line.reset(next_offset);
             },
 
             TextTokenKind::Space | TextTokenKind::Word => {
@@ -800,9 +806,9 @@ fn layout_text_run(
 
                 // Wrap to a new line if the token doesn't fit on the current one
                 if line.has_content && line.x_pos + width > max_width {
-                    let next_top    = line.top - line.height(em_size);
+                    let next_offset = -line.height(em_size);
                     lines.push(line.finish(max_width, em_size));
-                    line.reset(next_top);
+                    line.reset(next_offset);
 
                     // Don't start a line with whitespace: drop the space that caused the wrap
                     if kind == TextTokenKind::Space {
@@ -817,6 +823,7 @@ fn layout_text_run(
         }
     }
 }
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -855,6 +862,17 @@ mod test {
             color:          Arc::new(Color::Rgba(color.0, color.1, color.2, color.3)),
             line_layout:    Arc::new(LineLayout::default()),
         }
+    }
+
+    ///
+    /// Computes the absolute baseline of each line (lines store their positions relative to the previous line)
+    ///
+    fn absolute_baselines(cache: &RichTextLayoutCache) -> Vec<f32> {
+        let mut top = 0.0;
+        cache.lines.iter().map(|line| {
+            top += line.y_offset;
+            top + line.baseline
+        }).collect()
     }
 
     #[test]
@@ -937,7 +955,37 @@ mod test {
         assert_eq!(cache.lines[1].range, 6..11);
 
         // The second line's baseline should be below the first line's
-        assert!(cache.lines[1].baseline < cache.lines[0].baseline);
+        let baselines = absolute_baselines(&cache);
+        assert!(baselines[1] < baselines[0]);
+    }
+
+    #[test]
+    fn test_lines_store_positions_relative_to_previous_line() {
+        let mut cache = test_layout_cache();
+
+        let mut rope = test_rope("Hello\nWorld\nAgain");
+        rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+        cache.layout(&rope, 1000.0, 18.0);
+        assert_eq!(cache.lines.len(), 3);
+
+        // The first line is positioned relative to the top of the layout
+        assert_eq!(cache.lines[0].y_offset, 0.0);
+
+        // Every following line is exactly one line height below the previous line
+        for idx in 1..cache.lines.len() {
+            assert_eq!(cache.lines[idx].y_offset, -cache.lines[idx - 1].height);
+        }
+
+        // Glyphs are stored relative to their line's baseline, so their y positions don't include the line's
+        // position or baseline (which means repositioning a line doesn't require rewriting its glyphs)
+        for line in &cache.lines {
+            for run in &line.runs {
+                for glyph in &run.glyphs {
+                    assert!(glyph.location.1.abs() < 0.01, "glyph y position {} is not relative to the baseline", glyph.location.1);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1241,6 +1289,7 @@ mod test {
 
             for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
                 assert_eq!(incremental.range, full.range, "action: {:?}", action);
+                assert_eq!(incremental.y_offset, full.y_offset, "action: {:?}", action);
                 assert_eq!(incremental.width, full.width, "action: {:?}", action);
                 assert_eq!(incremental.height, full.height, "action: {:?}", action);
                 assert_eq!(incremental.runs.len(), full.runs.len(), "action: {:?}", action);
@@ -1291,6 +1340,7 @@ mod test {
 
             for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
                 assert_eq!(incremental.range, full.range, "action: {:?}", action);
+                assert_eq!(incremental.y_offset, full.y_offset, "action: {:?}", action);
                 assert_eq!(incremental.width, full.width, "action: {:?}", action);
                 assert_eq!(incremental.height, full.height, "action: {:?}", action);
                 assert_eq!(incremental.runs.len(), full.runs.len(), "action: {:?}", action);
@@ -1380,6 +1430,7 @@ mod test {
 
             for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
                 assert_eq!(incremental.range, expected.range, "{}", context);
+                assert_eq!(incremental.y_offset, expected.y_offset, "{}", context);
                 assert_eq!(incremental.width, expected.width, "{}", context);
                 assert_eq!(incremental.height, expected.height, "{}", context);
                 assert_eq!(incremental.runs.len(), expected.runs.len(), "{}", context);
@@ -1425,6 +1476,7 @@ mod test {
 
         // The first line should be untouched (same cells, metrics and glyphs)
         assert_eq!(cache.lines[0].range, first_line_before.range);
+        assert_eq!(cache.lines[0].y_offset, first_line_before.y_offset);
         assert_eq!(cache.lines[0].width, first_line_before.width);
         assert_eq!(cache.lines[0].height, first_line_before.height);
         assert_eq!(cache.lines[0].runs.len(), first_line_before.runs.len());
@@ -1494,6 +1546,7 @@ mod test {
         assert_eq!(incremental_lines.len(), cache.lines.len());
         for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
             assert_eq!(incremental.range, full.range);
+            assert_eq!(incremental.y_offset, full.y_offset);
             assert_eq!(incremental.baseline, full.baseline);
             assert_eq!(incremental.width, full.width);
             assert_eq!(incremental.height, full.height);
@@ -1565,13 +1618,19 @@ mod test {
         let mut min_y = f32::INFINITY;
         let mut max_y = f32::NEG_INFINITY;
 
+        // Glyphs are stored relative to their line's baseline, so accumulate the line positions to get the
+        // absolute position of each glyph
+        let mut top = 0.0;
         for line in &cache.lines {
+            top += line.y_offset;
+            let baseline = top + line.baseline;
+
             for run in &line.runs {
                 for glyph in &run.glyphs {
                     min_x = min_x.min(glyph.location.0);
                     max_x = max_x.max(glyph.location.0);
-                    min_y = min_y.min(glyph.location.1);
-                    max_y = max_y.max(glyph.location.1);
+                    min_y = min_y.min(glyph.location.1 + baseline);
+                    max_y = max_y.max(glyph.location.1 + baseline);
                 }
             }
         }
