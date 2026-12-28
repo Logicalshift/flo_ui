@@ -265,6 +265,15 @@ impl LineLayoutState {
             0.0
         };
 
+        // The glyphs for each run are built up by appending a token at a time, so their storage grows by doubling and
+        // can be close to twice the size that's needed. Lines are kept until they're re-laid out, so trim them now
+        // that the line is complete (otherwise the spare capacity is a large part of the memory used by a layout).
+        let mut runs = mem::take(&mut self.runs);
+        for run in runs.iter_mut() {
+            run.glyphs.shrink_to_fit();
+        }
+        runs.shrink_to_fit();
+
         RichTextLayoutLine {
             range:        self.cell_range.take().unwrap_or(0..0),
             y_offset:     self.y_offset,
@@ -272,7 +281,7 @@ impl LineLayoutState {
             width:        width,
             height:       self.height(em_size),
             height_so_far:   0.0,
-            runs:         mem::take(&mut self.runs),
+            runs:         runs,
         }
     }
 }

@@ -509,3 +509,51 @@ fn test_draw_region_at_the_top_draws_the_first_lines() {
 
 
 
+
+///
+/// Asserts that none of the lines in a layout are holding on to spare capacity for their runs or glyphs
+///
+fn assert_no_spare_capacity(cache: &RichTextLayoutCache) {
+    for (line_idx, line) in cache.lines.iter().enumerate() {
+        assert_eq!(line.runs.capacity(), line.runs.len(), "Line {} has spare capacity for runs", line_idx);
+
+        for (run_idx, run) in line.runs.iter().enumerate() {
+            assert_eq!(run.glyphs.capacity(), run.glyphs.len(), "Run {} on line {} has spare capacity for glyphs", run_idx, line_idx);
+        }
+    }
+}
+
+#[test]
+fn test_finished_lines_have_no_spare_glyph_capacity() {
+    let mut cache = test_layout_cache();
+
+    // Several words per line (so the glyphs for each run are appended a token at a time), and a colour change part
+    // way through a line (so that lines have several runs)
+    let mut rope = test_rope("The quick brown fox jumps over the lazy dog, again and again and again\nAnd once more for luck");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+    rope.set_attributes(10..19, lato_attribute((1.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 200.0, 18.0);
+
+    assert!(cache.lines.len() > 2);
+    assert!(cache.lines.iter().any(|line| line.runs.len() > 1));
+    assert!(cache.lines.iter().any(|line| line.runs.iter().any(|run| run.glyphs.len() > 10)));
+    assert_no_spare_capacity(&cache);
+}
+
+#[test]
+fn test_relaid_out_lines_have_no_spare_glyph_capacity() {
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("The quick brown fox jumps over the lazy dog, again and again and again\nAnd once more for luck");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 200.0, 18.0);
+
+    // Type some more words one character at a time (each edit re-lays out the affected lines)
+    for (idx, ch) in " and the cat sat on the mat".bytes().enumerate() {
+        cache.apply_action(std::iter::once(flo_rope::RopeAction::Replace(19 + idx..19 + idx, vec![ch])));
+    }
+
+    assert_no_spare_capacity(&cache);
+}
