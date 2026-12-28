@@ -917,6 +917,59 @@ mod test {
     }
 
     #[test]
+    fn test_utf8_split_across_attribute_boundary() {
+        // The stored cell ranges are meant to be offsets into the rope (they are used to decide which lines a
+        // `RopeAction` affects), so they must always stay within the rope and the runs on a line must cover
+        // disjoint ranges.
+        //
+        // When an attribute boundary falls in the middle of a multi-byte character, the partial UTF-8 sequence
+        // that `layout_range` reads for each range is decoded with `String::from_utf8_lossy`, which replaces it
+        // with U+FFFD (three bytes). The token offsets then come from the *decoded string* rather than the rope,
+        // so they no longer line up with the rope's cell offsets. This test is expected to fail until the ranges
+        // are mapped back to rope offsets correctly.
+        //
+        // 'aéb' is 4 bytes: 'a' (0), 'é' (1..3), 'b' (3). Split the attribute range between the two bytes of 'é'.
+        let mut rope = test_rope("a\u{e9}b");
+        let red      = lato_attribute((1.0, 0.0, 0.0, 1.0));
+        let blue     = lato_attribute((0.0, 0.0, 1.0, 1.0));
+        rope.set_attributes(0..2, red);
+        rope.set_attributes(2..4, blue);
+
+        let mut cache = test_layout_cache();
+        cache.layout(&rope, 1000.0, 18.0);
+
+        let rope_len = rope.len();
+
+        for (line_idx, line) in cache.lines.iter().enumerate() {
+            assert!(
+                line.range.end <= rope_len,
+                "line {} range {:?} extends past the end of the rope ({} cells)",
+                line_idx, line.range, rope_len
+            );
+
+            let mut covered_end = line.range.start;
+            for (run_idx, run) in line.runs.iter().enumerate() {
+                assert!(
+                    run.range.end <= rope_len,
+                    "line {} run {} range {:?} extends past the end of the rope ({} cells)",
+                    line_idx, run_idx, run.range, rope_len
+                );
+                assert!(
+                    run.range.start >= line.range.start && run.range.end <= line.range.end,
+                    "line {} run {} range {:?} is not contained by the line range {:?}",
+                    line_idx, run_idx, run.range, line.range
+                );
+                assert!(
+                    run.range.start >= covered_end,
+                    "line {} run {} range {:?} overlaps the previous run (which ended at {})",
+                    line_idx, run_idx, run.range, covered_end
+                );
+                covered_end = run.range.end;
+            }
+        }
+    }
+
+    #[test]
     fn test_empty_rope() {
         let mut cache = test_layout_cache();
 
