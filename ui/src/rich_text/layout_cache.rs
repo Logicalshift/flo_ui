@@ -4,7 +4,7 @@ use super::layout_lines::*;
 use super::rope_cells::*;
 use super::suffix_reuse::SuffixReuse;
 
-use crate::messages::{RichText, RichTextAttribute};
+use crate::messages::{RichText, RichTextAttribute, UiRect};
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeAction, RopeMut};
@@ -401,12 +401,24 @@ impl RichTextLayoutCache {
     ///
     /// The `origin` is the position of the top left corner of the laid out text.
     ///
+    /// If a `region` is given, only the lines that fall within it are drawn: lines entirely above or below the
+    /// region are skipped (and drawing stops once the region has been passed). The region is given in the layout's
+    /// own coordinates — the same space as the line positions, where the top of the layout is 0 and lines run
+    /// downwards (so a line's top is `-height_so_far`). The `origin` only shifts where the glyphs are emitted, it
+    /// doesn't change which lines are visible. Only the vertical axis is considered — text is generally tall
+    /// rather than wide, so clipping horizontally isn't done. The clipping is approximate: a line that overlaps
+    /// the region by even a small amount is drawn in full rather than being clipped to the edge.
+    ///
+    /// This matters for large layouts: finding the first visible line is a binary search over the running height
+    /// totals, so drawing a small region of a very long layout only touches the lines in (and around) that
+    /// region rather than the whole layout.
+    ///
     /// This does not include the font setup actions required to load the fonts into the renderer: callers should
     /// take those separately from the font cache with `RichTextFontCache::take_pending_setup()` (they need to be
     /// applied before the text is rendered, and the ordering can matter when several sessions share the same font
     /// cache).
     ///
-    pub fn draw(&self, drawing: &mut Vec<Draw>, origin: (f32, f32)) {
+    pub fn draw(&self, drawing: &mut Vec<Draw>, origin: (f32, f32), region: Option<UiRect>) {
         if self.lines.is_empty() {
             return;
         }
@@ -416,14 +428,66 @@ impl RichTextLayoutCache {
         // The fonts are loaded into the font cache's namespace, so make sure that namespace is active
         drawing.push(Draw::Namespace(fonts.namespace()));
 
-        // The lines store their position relative to the previous line, and their glyphs relative to their own
-        // baseline, so walk them while keeping track of the absolute position of each line
-        let mut line_top = origin.1;
+        // The region is given in the layout's own coordinates (the top of the layout is 0 and lines run
+        // downwards), so work out the vertical bounds of the lines that should be drawn. A line's top is
+        // `-height_so_far` and its bottom is `top - height`, both in this space.
+        //
+        // Only the vertical axis is considered (text is generally tall rather than wide), and the bounds are
+        // widened slightly so that a line that overlaps the region is drawn in full rather than being clipped at
+        // the edge.
+        let (region_top, region_bottom) = match region {
+            Some(rect) => {
+                let top    = rect.0.1 as f32;
+                let bottom = top - rect.1.1 as f32;
+                (top + 1.0, bottom - 1.0)
+            },
 
-        for line in &self.lines {
+            None       => (f32::INFINITY, f32::NEG_INFINITY),
+        };
+
+        // Find the first line that could be visible. The lines are laid out top to bottom, so their tops
+        // decrease monotonically (each line's top is `-height_so_far`, and the heights are non-negative): the
+        // first line whose top is at or above the top of the region is guaranteed to overlap the region (it
+        // starts within or above the region and extends downwards). This is a binary search over the running
+        // height totals rather than a walk from the start.
+        //
+        // (The search uses the line's top rather than its bottom because the top is guaranteed to be monotonic,
+        // whereas the bottom — `top - height` — is not if a line is much shorter than the line before it. A line
+        // *before* the one found can still reach down into the region if it's tall, so the start is wound back
+        // below to include any such lines.)
+        let mut start_line = if region.is_some() {
+            let mut start = self.lines.partition_point(|line| line.top() > region_top);
+
+            // Wind back over the lines above the region: a line whose bottom reaches down to or past the top of
+            // the region overlaps it, so it has to be drawn. (A line above the region has its top above the
+            // region's top, so it can only overlap by reaching downwards; this stops as soon as a line is
+            // entirely above the region.)
+            while start > 0 && self.lines[start - 1].top() - self.lines[start - 1].height <= region_top {
+                start -= 1;
+            }
+
+            start
+        } else {
+            0
+        };
+
+        // The lines store their position relative to the previous line, and their glyphs relative to their own
+        // baseline, so walk them while keeping track of the absolute position of each line. `line_top` is the top
+        // of the current line in the layout's own coordinates (it starts at 0 for the first line and decreases as
+        // the layout grows downwards).
+        let mut line_top = 0.0;
+
+        for line in &self.lines[start_line..] {
             line_top += line.y_offset;
 
-            let baseline = line_top + line.baseline;
+            // Once a line is entirely below the region, every following line is too (the layout grows
+            // downwards), so there's no point drawing the rest of the layout
+            if line_top < region_bottom {
+                break;
+            }
+
+            // The glyphs are emitted relative to the origin, so shift the line's baseline by the origin's y
+            let baseline = origin.1 + line_top + line.baseline;
 
             for run in &line.runs {
                 drawing.push(Draw::FillColor(run.color));

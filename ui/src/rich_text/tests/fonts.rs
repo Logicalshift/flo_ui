@@ -18,7 +18,7 @@ fn test_font_setup_is_taken_once() {
 
     // The font setup is not included in the drawing (it's taken separately)
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0));
+    cache.draw(&mut drawing, (0.0, 0.0), None);
     assert!(!drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
 
     // Taking the setup removes it from the cache (the caller is assumed to perform these actions next)

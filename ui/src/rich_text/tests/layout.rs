@@ -1,6 +1,7 @@
 use super::helpers::*;
 
-use crate::messages::RichText;
+use crate::messages::{RichText, UiPoint, UiRect, UiSize};
+use crate::rich_text::RichTextLayoutCache;
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};
@@ -33,7 +34,7 @@ fn test_basic_layout() {
     // Drawing should produce the namespace, the fill colour and the glyphs, but not the font setup
     // (which is retrieved separately)
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0));
+    cache.draw(&mut drawing, (0.0, 0.0), None);
 
     assert!(matches!(drawing[0], Draw::Namespace(_)));
     assert!(!drawing.iter().any(|draw| matches!(draw, Draw::Font(_, FontOp::UseFontDefinition(_)))));
@@ -136,7 +137,7 @@ fn test_multiple_attributes() {
 
     // Drawing should produce a fill colour for each run
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0));
+    cache.draw(&mut drawing, (0.0, 0.0), None);
 
     let fill_colors = drawing.iter()
         .filter_map(|draw| match draw { Draw::FillColor(color) => Some(*color), _ => None })
@@ -260,6 +261,190 @@ fn test_empty_rope() {
     assert_eq!(cache.size(), (0.0, 0.0));
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0));
+    cache.draw(&mut drawing, (0.0, 0.0), None);
     assert!(drawing.is_empty());
 }
+
+///
+/// Builds a rope with one line per entry (separated by newlines), all using the same attribute
+///
+fn multiline_rope(lines: &[&str]) -> RichText {
+    let text = lines.join("\n");
+    let mut rope = test_rope(&text);
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+    rope
+}
+
+///
+/// The number of glyph-drawing instructions in a drawing (one per run that has glyphs)
+///
+fn glyph_draw_count(drawing: &[Draw]) -> usize {
+    drawing.iter()
+        .filter(|draw| matches!(draw, Draw::Font(_, FontOp::DrawGlyphs(glyphs)) if !glyphs.is_empty()))
+        .count()
+}
+
+///
+/// The y position of the top of each line, relative to the layout origin (negative, since the layout grows
+/// downwards)
+///
+fn line_tops(cache: &RichTextLayoutCache) -> Vec<f32> {
+    cache.lines.iter().map(|line| line.top()).collect()
+}
+
+#[test]
+fn test_draw_region_culls_lines_outside_the_region() {
+    // Five lines, each on its own row
+    let mut cache = test_layout_cache();
+    let rope      = multiline_rope(&["First", "Second", "Third", "Fourth", "Fifth"]);
+    cache.layout(&rope, 1000.0, 18.0);
+    assert_eq!(cache.lines.len(), 5);
+
+    // Drawing everything produces a glyph instruction for every line
+    let mut all = vec![];
+    cache.draw(&mut all, (0.0, 0.0), None);
+    assert_eq!(glyph_draw_count(&all), 5);
+
+    // The lines are laid out top to bottom, so line 0 is at the top and line 4 at the bottom
+    let tops = line_tops(&cache);
+    assert!(tops[0] > tops[1] && tops[1] > tops[2] && tops[2] > tops[3] && tops[3] > tops[4]);
+
+    // A region covering only the middle line (line 2) should draw the middle line and not the lines far above
+    // or below it. The region is given in layout coordinates (the same space as the line tops), where the top of
+    // the layout is 0 and lines run downwards, so line 2's top is `tops[2]` (negative) and its bottom is
+    // `tops[2] - height`.
+    let line_height = cache.lines[2].height;
+    let region      = UiRect::new(UiPoint(0.0, tops[2] as f64), UiSize(1000.0, line_height as f64));
+
+    let mut middle = vec![];
+    cache.draw(&mut middle, (0.0, 0.0), Some(region));
+
+    // The middle line must be among those drawn, and the topmost and bottommost lines must not be (the region is
+    // in the middle of the layout, so the clipping should have removed the lines at either end)
+    let drawn_ys: Vec<f32> = middle.iter()
+        .filter_map(|draw| match draw {
+            Draw::Font(_, FontOp::DrawGlyphs(glyphs)) => glyphs.first().map(|g| g.location.1),
+            _                                        => None,
+        })
+        .collect();
+    assert!(!drawn_ys.is_empty(), "the middle line should have been drawn");
+    assert!(drawn_ys.len() < 5, "the region should have culled some lines (drew {})", drawn_ys.len());
+
+    // The middle line's glyphs sit at its baseline, which must be one of the drawn y positions
+    let middle_baseline = cache.lines[2].baseline + tops[2];
+    assert!(drawn_ys.iter().any(|y| (*y - middle_baseline).abs() < 0.01),
+        "the middle line's baseline {} is not among the drawn y positions {:?}", middle_baseline, drawn_ys);
+}
+
+#[test]
+fn test_draw_region_below_the_last_line_draws_nothing() {
+    let mut cache = test_layout_cache();
+    let rope      = multiline_rope(&["First", "Second", "Third"]);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // A region entirely below the bottom of the layout should not draw any of the lines. The bottom of the
+    // layout is `-size().1` in layout coordinates, so a region starting well below that is entirely outside.
+    let region = UiRect::new(UiPoint(0.0, -(cache.size().1 + 100.0) as f64), UiSize(1000.0, 50.0));
+
+    let mut drawing = vec![];
+    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+    assert_eq!(glyph_draw_count(&drawing), 0);
+}
+
+#[test]
+fn test_draw_region_above_the_first_line_draws_nothing() {
+    let mut cache = test_layout_cache();
+    let rope      = multiline_rope(&["First", "Second", "Third"]);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // A region entirely above the top of the layout should not draw any of the lines. The top of the layout is
+    // 0 in layout coordinates and lines run downwards (negative), so a region whose bottom is above 0 (a positive
+    // top with a small height, giving a bottom still above 0) is entirely outside.
+    let region = UiRect::new(UiPoint(0.0, 60.0), UiSize(1000.0, 50.0));
+
+    let mut drawing = vec![];
+    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+    assert_eq!(glyph_draw_count(&drawing), 0);
+}
+
+#[test]
+fn test_draw_region_matching_full_layout_draws_everything() {
+    let mut cache = test_layout_cache();
+    let rope      = multiline_rope(&["First", "Second", "Third", "Fourth", "Fifth"]);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // A region that covers the whole layout should draw every line, matching an unclipped draw. The layout runs
+    // from 0 (top) down to `-size().1` (bottom) in layout coordinates, so the region's top is 0 and its height is
+    // `size().1`.
+    let region = UiRect::new(UiPoint(0.0, 0.0), UiSize(1000.0, cache.size().1 as f64));
+
+    let mut clipped = vec![];
+    cache.draw(&mut clipped, (0.0, 0.0), Some(region));
+
+    let mut all = vec![];
+    cache.draw(&mut all, (0.0, 0.0), None);
+
+    assert_eq!(glyph_draw_count(&clipped), glyph_draw_count(&all));
+    assert_eq!(glyph_draw_count(&clipped), 5);
+}
+
+#[test]
+fn test_draw_region_includes_line_that_reaches_into_it() {
+    // A region positioned so that the first line's top is above the region but its bottom reaches into it: the
+    // first line must still be drawn (the binary search finds the first line whose top is within the region, and
+    // the start is wound back to include the line above that reaches down into the region).
+    let mut cache = test_layout_cache();
+    let rope      = multiline_rope(&["First", "Second", "Third", "Fourth", "Fifth"]);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    let tops  = line_tops(&cache);
+    let height = cache.lines[0].height;
+
+    // A region whose top is just below the first line's top, so the first line's bottom (top - height) is below
+    // the region's top and reaches into it. In layout coordinates the region's top is a little below tops[0].
+    let region_top = tops[0] - height / 2.0;
+    let region     = UiRect::new(UiPoint(0.0, region_top as f64), UiSize(1000.0, height as f64));
+
+    let mut drawing = vec![];
+    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+
+    // The first line's glyphs sit at its baseline, which must be among those drawn
+    let first_baseline = cache.lines[0].baseline + tops[0];
+    let drawn_ys: Vec<f32> = drawing.iter()
+        .filter_map(|draw| match draw {
+            Draw::Font(_, FontOp::DrawGlyphs(glyphs)) => glyphs.first().map(|g| g.location.1),
+            _                                        => None,
+        })
+        .collect();
+    assert!(drawn_ys.iter().any(|y| (*y - first_baseline).abs() < 0.01),
+        "the first line reaches into the region but was not drawn (baselines: {}, drawn: {:?})", first_baseline, drawn_ys);
+}
+
+#[test]
+fn test_draw_region_at_the_top_draws_the_first_lines() {
+    // A region at the very top of the layout should draw the first line (and not the lines far below)
+    let mut cache = test_layout_cache();
+    let rope      = multiline_rope(&["First", "Second", "Third", "Fourth", "Fifth"]);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    let height = cache.lines[0].height;
+    let region = UiRect::new(UiPoint(0.0, 0.0), UiSize(1000.0, height as f64));
+
+    let mut drawing = vec![];
+    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+
+    let first_baseline = cache.lines[0].baseline;
+    let drawn_ys: Vec<f32> = drawing.iter()
+        .filter_map(|draw| match draw {
+            Draw::Font(_, FontOp::DrawGlyphs(glyphs)) => glyphs.first().map(|g| g.location.1),
+            _                                        => None,
+        })
+        .collect();
+    assert!(!drawn_ys.is_empty(), "the first line should be drawn");
+    assert!(drawn_ys.len() < 5, "the lines far below should be culled (drew {})", drawn_ys.len());
+    assert!(drawn_ys.iter().any(|y| (*y - first_baseline).abs() < 0.01),
+        "the first line's baseline {} is not among the drawn y positions {:?}", first_baseline, drawn_ys);
+}
+
+
+
