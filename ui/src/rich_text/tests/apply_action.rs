@@ -276,6 +276,34 @@ fn test_apply_action_reuses_unchanged_suffix() {
 }
 
 #[test]
+fn test_apply_action_reuses_suffix_beyond_the_text_chunk_size() {
+    let mut cache = test_layout_cache();
+    let line      = "A".repeat(100);
+    let text      = (line.clone() + "\n").repeat(44) + &line;
+    let mut rope  = test_rope(&text);
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+    assert!(rope.len() > 4096);
+
+    // A sentinel on the last line shows that the edit stops at the first re-usable line rather than laying out
+    // the uniformly formatted suffix
+    let sentinel = GlyphId(0x1234_5678);
+    cache.lines.last_mut().unwrap().runs[0].glyphs[0].id = sentinel;
+
+    let action = RopeAction::Replace(0..3, b"XXX".to_vec());
+    cache.apply_action(std::iter::once(action.clone()));
+
+    assert_eq!(cache.lines.last().unwrap().runs[0].glyphs[0].id, sentinel);
+
+    rope.edit(action);
+    let mut full = test_layout_cache();
+    full.layout(&rope, 1000.0, 18.0);
+    full.lines.last_mut().unwrap().runs[0].glyphs[0].id = sentinel;
+    assert_layouts_match(&cache, &full, "edit larger than the text chunk size");
+}
+
+#[test]
 fn test_apply_action_reuses_suffix_when_length_changes() {
     let mut cache = test_layout_cache();
 

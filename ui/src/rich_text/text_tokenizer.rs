@@ -22,40 +22,42 @@ pub(super) enum TextTokenKind {
 ///
 /// Splits text into tokens (words, spaces and newlines) along with the byte range that each token covers
 ///
-pub(super) fn tokenize(text: &str) -> Vec<(Range<usize>, TextTokenKind)> {
-    let mut tokens: Vec<(Range<usize>, TextTokenKind)>   = vec![];
+/// Tokens are produced on demand, so callers can stop without tokenizing the rest of the text.
+///
+pub(super) fn tokenize(text: &str) -> impl Iterator<Item = (Range<usize>, TextTokenKind)> + '_ {
+    let mut chars                               = text.char_indices();
+    let mut current_kind: Option<TextTokenKind> = None;
+    let mut token_start                         = 0;
 
-    let mut current_kind: Option<TextTokenKind>          = None;
-    let mut token_start                                  = 0;
+    std::iter::from_fn(move || {
+        for (idx, ch) in chars.by_ref() {
+            let kind = if ch == '\n' {
+                TextTokenKind::Newline
+            } else if ch.is_whitespace() {
+                TextTokenKind::Space
+            } else {
+                TextTokenKind::Word
+            };
 
-    for (idx, ch) in text.char_indices() {
-        let kind = if ch == '\n' {
-            TextTokenKind::Newline
-        } else if ch.is_whitespace() {
-            TextTokenKind::Space
-        } else {
-            TextTokenKind::Word
-        };
+            if current_kind == Some(kind) {
+                // Continue the current token
+            } else {
+                // Start a new token, returning the token that has just ended
+                if let Some(previous_kind) = current_kind {
+                    let range = token_start..idx;
+                    token_start    = idx;
+                    current_kind   = Some(kind);
+                    return Some((range, previous_kind));
+                }
 
-        if current_kind == Some(kind) {
-            // Continue the current token
-        } else {
-            // Start a new token
-            if let Some(kind) = current_kind {
-                tokens.push((token_start..idx, kind));
+                token_start    = idx;
+                current_kind   = Some(kind);
             }
-
-            token_start    = idx;
-            current_kind   = Some(kind);
         }
-    }
 
-    // Finish the last token
-    if let Some(kind) = current_kind {
-        tokens.push((token_start..text.len(), kind));
-    }
-
-    tokens
+        // Finish the last token (`take` ensures that it is only returned once)
+        current_kind.take().map(|kind| (token_start..text.len(), kind))
+    })
 }
 
 ///
@@ -73,4 +75,28 @@ pub(super) fn layout_token(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<
     let glyphs    = layout.to_glyphs();
 
     (glyphs, width)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tokenize_lazy_iterator() {
+        let text            = "one  two\nthree";
+        let mut tokens      = tokenize(text);
+
+        assert_eq!(tokens.next(), Some((0..3, TextTokenKind::Word)));
+        assert_eq!(tokens.next(), Some((3..5, TextTokenKind::Space)));
+        assert_eq!(tokens.next(), Some((5..8, TextTokenKind::Word)));
+        assert_eq!(tokens.next(), Some((8..9, TextTokenKind::Newline)));
+        assert_eq!(tokens.next(), Some((9..14, TextTokenKind::Word)));
+        assert_eq!(tokens.next(), None);
+        assert_eq!(tokens.next(), None);
+    }
+
+    #[test]
+    fn test_tokenize_empty_text() {
+        assert_eq!(tokenize("").next(), None);
+    }
 }

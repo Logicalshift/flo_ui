@@ -164,6 +164,64 @@ fn test_utf8_text() {
 }
 
 #[test]
+fn test_long_word_is_not_split_at_a_chunk_boundary() {
+    let mut cache = test_layout_cache();
+    let text      = "a".repeat(5000);
+    let mut rope  = test_rope(&text);
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    // The whole word is wider than the wrapping width, but it must still be shaped as one token. Splitting it
+    // into 4096-cell chunks would incorrectly wrap the remainder onto a second line.
+    cache.layout(&rope, 50.0, 18.0);
+
+    assert_eq!(cache.lines.len(), 1);
+    assert_eq!(cache.lines[0].range, 0..text.len());
+    assert_eq!(cache.lines[0].runs.len(), 1);
+    assert_eq!(cache.lines[0].runs[0].glyphs.len(), text.len());
+}
+
+#[test]
+fn test_chunk_boundaries_preserve_layout() {
+    // This is large enough to require more than one chunk when all the text shares an attribute
+    let word = "abcdefghijklmnopqrstuvwxyz0123456789abcd ";
+    let text = word.repeat(110);
+
+    let mut actual = test_layout_cache();
+    let mut actual_rope = test_rope(&text);
+    actual_rope.set_attributes(0..actual_rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+    actual.layout(&actual_rope, 120.0, 18.0);
+
+    // Alternate the colour at every word boundary in a reference layout. Its short attribute extents prevent
+    // chunking, but its tokens and font metrics are otherwise identical to the uniformly formatted layout.
+    let mut expected = test_layout_cache();
+    let mut expected_rope = test_rope(&text);
+    for (word_index, (space_index, _)) in text.match_indices(' ').enumerate() {
+        let color = if word_index % 2 == 0 {
+            (1.0, 0.0, 0.0, 1.0)
+        } else {
+            (0.0, 0.0, 1.0, 1.0)
+        };
+        let start = space_index + 1 - word.len();
+        expected_rope.set_attributes(start..space_index + 1, lato_attribute(color));
+    }
+    expected.layout(&expected_rope, 120.0, 18.0);
+
+    assert_eq!(actual.lines.len(), expected.lines.len());
+
+    for (index, (actual_line, expected_line)) in actual.lines.iter().zip(&expected.lines).enumerate() {
+        assert_eq!(actual_line.range, expected_line.range, "line {index}");
+        assert_eq!(actual_line.width, expected_line.width, "line {index}");
+        assert_eq!(actual_line.height, expected_line.height, "line {index}");
+
+        let actual_glyphs = actual_line.runs.iter().flat_map(|run| run.glyphs.iter()).collect::<Vec<_>>();
+        let expected_glyphs = expected_line.runs.iter().flat_map(|run| run.glyphs.iter()).collect::<Vec<_>>();
+        assert_eq!(actual_glyphs, expected_glyphs, "line {index}");
+    }
+
+    assert_eq!(actual.size(), expected.size());
+}
+
+#[test]
 fn test_utf8_split_across_attribute_boundary() {
     // The stored cell ranges are meant to be offsets into the rope (they are used to decide which lines a
     // `RopeAction` affects), so they must always stay within the rope and the runs on a line must cover

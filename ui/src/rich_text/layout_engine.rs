@@ -12,6 +12,13 @@ use flo_rope::Rope;
 use std::collections::{HashSet};
 use std::sync::*;
 
+/// The maximum number of rope cells to copy and tokenize in one chunk of an attribute range.
+///
+/// Limiting the range gives `SuffixReuse` regular opportunities to stop a partial re-layout instead of reading
+/// the rest of a uniformly formatted document first. The loop in `layout_range()` continues from the end of the
+/// shortened range when more text needs to be laid out.
+const MAX_TEXT_RANGE_CELLS: usize = 4096;
+
 ///
 /// Claims the fonts that are used by a set of laid out lines
 ///
@@ -71,51 +78,95 @@ pub(super) fn layout_range(
 
         // The extent may start before `pos` (if `pos` falls in the middle of a range of cells that share an
         // attribute), so the text is read from `pos` rather than from the start of the extent
-        let mut extent_end = extent.end.max(pos + 1).min(rope_len);
-        let mut attr        = attr;
+        let mut attribute_end = extent.end.max(pos + 1).min(rope_len);
+        let mut attr          = attr;
 
         // Keep whole multi-byte characters within a single range: if the range would end in the middle of a
         // character, the character is left for the following range so that it is formatted according to its
         // final part. (Line-wide attributes such as the alignment use the attributes in effect at the end of
         // the line in the same way, and a range that splits a character can't be decoded reliably.)
-        if extent_end < rope_len && is_continuation_byte(rope, extent_end) {
-            let char_start = char_start_before(rope, extent_end).max(pos);
+        if attribute_end < rope_len && is_continuation_byte(rope, attribute_end) {
+            let char_start = char_start_before(rope, attribute_end).max(pos);
 
             if char_start > pos {
                 // End this range before the split character: the following range picks up the whole character
-                extent_end = char_start;
+                attribute_end = char_start;
             } else {
                 // The split character starts at `pos`, so read the whole character and format it with the
                 // attributes that apply to its final part
-                extent_end = char_end_after(rope, pos);
-                attr       = rope.read_attributes(extent_end - 1).0;
+                attribute_end = char_end_after(rope, pos);
+                attr          = rope.read_attributes(attribute_end - 1).0;
             }
         }
 
         // Claim the font for this range of text
         let Some(font) = fonts.lock().ok().and_then(|mut fonts| fonts.font(&attr.font)) else {
             // If we can't load any font at all, skip this range
-            pos = extent_end;
+            pos = attribute_end;
             continue;
         };
         claimed_fonts.push(font.clone());
 
-        // Read the text in this range
-        let cells: Vec<u8>   = rope.read_cells(pos..extent_end).copied().collect();
-        let text             = String::from_utf8_lossy(&cells);
+        // Process a large attribute extent in chunks. In particular, this lets suffix re-use stop an edit after
+        // only a small part of a uniformly formatted document has been copied and tokenized. Keep the extent and
+        // attributes for the next chunk so that finding them doesn't walk the rest of the rope again.
+        while pos < attribute_end {
+            let mut extent_end = attribute_end.min(pos.saturating_add(MAX_TEXT_RANGE_CELLS));
 
-        // Lay out the text, wrapping it into lines as necessary (stopping if the rest of the old layout can be
-        // re-used from this point)
-        let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
-        if let Some(reuse_index) = layout_text_run(line, lines, &font, *attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width, reuse_ref) {
-            return Some(reuse_index);
+            // A chunk boundary must not split a UTF-8 character either
+            if extent_end < attribute_end && is_continuation_byte(rope, extent_end) {
+                let char_start = char_start_before(rope, extent_end).max(pos);
+                extent_end     = if char_start > pos {
+                    char_start
+                } else {
+                    char_end_after(rope, pos)
+                };
+            }
+
+            // Read the text in this chunk
+            let mut cells: Vec<u8> = rope.read_cells(pos..extent_end).copied().collect();
+
+            if extent_end < attribute_end {
+                if let Some(boundary) = token_boundary(&cells) {
+                    // End at a token boundary so that chunking doesn't change word shaping or wrapping
+                    extent_end = pos + boundary;
+                    cells.truncate(boundary);
+                } else {
+                    // The window contains only part of one token (or isn't valid UTF-8). Read the whole attribute
+                    // range rather than turning one token into several, which would change its shaped width.
+                    extent_end = attribute_end;
+                    cells      = rope.read_cells(pos..extent_end).copied().collect();
+                }
+            }
+
+            let text = String::from_utf8_lossy(&cells);
+
+            // Lay out the text, wrapping it into lines as necessary (stopping if the rest of the old layout can be
+            // re-used from this point)
+            let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
+            if let Some(reuse_index) = layout_text_run(line, lines, &font, *attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width, reuse_ref) {
+                return Some(reuse_index);
+            }
+
+            // Every boundary is at least one cell past `pos`, so this also guards against looping forever
+            pos = extent_end;
         }
-
-        // Move to the next range (guarding against an empty extent so that we can't loop forever)
-        pos = extent_end;
     }
 
     None
+}
+
+///
+/// Finds the start of the last token in a valid UTF-8 buffer
+///
+/// Returns `None` if the buffer contains only one token or isn't valid UTF-8. Splitting at the returned boundary
+/// leaves the tokens on either side exactly as they would be if the buffer were tokenized in one piece.
+///
+fn token_boundary(cells: &[u8]) -> Option<usize> {
+    let text           = std::str::from_utf8(cells).ok()?;
+    let (last, _)      = tokenize(text).last()?;
+
+    if last.start > 0 { Some(last.start) } else { None }
 }
 
 ///
