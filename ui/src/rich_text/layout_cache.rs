@@ -647,6 +647,53 @@ impl Drop for RichTextLayoutCache {
 }
 
 ///
+/// Reads a single cell of a rope as a byte
+///
+/// (Used to locate UTF-8 character boundaries: a missing cell is treated as a leading byte so that the
+/// boundary walks in `char_start_before` and `char_end_after` can't run away.)
+///
+fn read_rope_byte(rope: &RichText, pos: usize) -> u8 {
+    rope.read_cells(pos..pos + 1).next().copied().unwrap_or(0)
+}
+
+///
+/// Returns true if the cell at the given position is a UTF-8 continuation byte (`0b10xxxxxx`)
+///
+fn is_continuation_byte(rope: &RichText, pos: usize) -> bool {
+    read_rope_byte(rope, pos) & 0xC0 == 0x80
+}
+
+///
+/// Finds the position of the first cell (the leading byte) of the character that contains `pos`
+///
+/// `pos` is expected to be a cell offset that falls inside a multi-byte character (ie, the cell at `pos` is a
+/// continuation byte), so the character starts at the last non-continuation byte before it.
+///
+fn char_start_before(rope: &RichText, pos: usize) -> usize {
+    let mut start = pos.saturating_sub(1);
+
+    while start > 0 && is_continuation_byte(rope, start) {
+        start -= 1;
+    }
+
+    start
+}
+
+///
+/// Finds the position just past the final cell of the character that starts at `pos`
+///
+fn char_end_after(rope: &RichText, pos: usize) -> usize {
+    let len = rope.len();
+    let mut end = pos + 1;
+
+    while end < len && is_continuation_byte(rope, end) {
+        end += 1;
+    }
+
+    end
+}
+
+///
 /// Lays out the text in a rope starting at the given position
 ///
 /// Completed lines are pushed onto `lines`, and the line that is currently being built is updated in `line`.
@@ -675,7 +722,26 @@ fn layout_range(
 
         // The extent may start before `pos` (if `pos` falls in the middle of a range of cells that share an
         // attribute), so the text is read from `pos` rather than from the start of the extent
-        let extent_end = extent.end.max(pos + 1);
+        let mut extent_end = extent.end.max(pos + 1).min(rope_len);
+        let mut attr        = attr;
+
+        // Keep whole multi-byte characters within a single range: if the range would end in the middle of a
+        // character, the character is left for the following range so that it is formatted according to its
+        // final part. (Line-wide attributes such as the alignment use the attributes in effect at the end of
+        // the line in the same way, and a range that splits a character can't be decoded reliably.)
+        if extent_end < rope_len && is_continuation_byte(rope, extent_end) {
+            let char_start = char_start_before(rope, extent_end).max(pos);
+
+            if char_start > pos {
+                // End this range before the split character: the following range picks up the whole character
+                extent_end = char_start;
+            } else {
+                // The split character starts at `pos`, so read the whole character and format it with the
+                // attributes that apply to its final part
+                extent_end = char_end_after(rope, pos);
+                attr       = rope.read_attributes(extent_end - 1).0;
+            }
+        }
 
         // Claim the font for this range of text
         let Some(font) = fonts.lock().ok().and_then(|mut fonts| fonts.font(&attr.font)) else {
@@ -967,6 +1033,42 @@ mod test {
                 covered_end = run.range.end;
             }
         }
+
+        // The whole character takes the attributes of its final part, so 'é' belongs to the blue range:
+        // the red run covers just 'a' and the blue run covers 'é' and 'b'
+        assert_eq!(cache.lines.len(), 1);
+        assert_eq!(cache.lines[0].range, 0..4);
+        assert_eq!(cache.lines[0].runs.len(), 2);
+        assert_eq!(cache.lines[0].runs[0].range, 0..1);
+        assert_eq!(cache.lines[0].runs[0].color, Color::Rgba(1.0, 0.0, 0.0, 1.0));
+        assert_eq!(cache.lines[0].runs[1].range, 1..4);
+        assert_eq!(cache.lines[0].runs[1].color, Color::Rgba(0.0, 0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn test_utf8_split_at_multiple_boundaries() {
+        // A three-byte character ('€' = 0xE2 0x82 0xAC) whose bytes are covered by three different attribute
+        // ranges. The whole character must take the attributes of its final part (blue), regardless of the
+        // boundaries falling inside it.
+        let mut rope = test_rope("a\u{20ac}b");
+        let red      = lato_attribute((1.0, 0.0, 0.0, 1.0));
+        let green    = lato_attribute((0.0, 1.0, 0.0, 1.0));
+        let blue     = lato_attribute((0.0, 0.0, 1.0, 1.0));
+        rope.set_attributes(0..2, red);   // 'a' + first byte of '€'
+        rope.set_attributes(2..3, green); // second byte of '€'
+        rope.set_attributes(3..5, blue);  // final byte of '€' + 'b'
+
+        let mut cache = test_layout_cache();
+        cache.layout(&rope, 1000.0, 18.0);
+
+        // The character is formatted with the attributes on its final byte, so '€' goes with the blue range
+        assert_eq!(cache.lines.len(), 1);
+        assert_eq!(cache.lines[0].range, 0..5);
+        assert_eq!(cache.lines[0].runs.len(), 2);
+        assert_eq!(cache.lines[0].runs[0].range, 0..1);
+        assert_eq!(cache.lines[0].runs[0].color, Color::Rgba(1.0, 0.0, 0.0, 1.0));
+        assert_eq!(cache.lines[0].runs[1].range, 1..5);
+        assert_eq!(cache.lines[0].runs[1].color, Color::Rgba(0.0, 0.0, 1.0, 1.0));
     }
 
     #[test]
