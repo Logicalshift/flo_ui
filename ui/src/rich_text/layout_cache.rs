@@ -1375,4 +1375,103 @@ mod test {
         assert_eq!(cache.lines[0].runs[1].range, 2..3);
         assert_eq!(cache.lines[1].range, 0..0);
     }
+
+    ///
+    /// Creates a rope containing the given text that is aligned in the given way
+    ///
+    fn aligned_rope(text: &str, alignment: TextAlignment) -> RichText {
+        let mut rope   = test_rope(text);
+        let mut layout = LineLayout::default();
+        layout.text_alignment = alignment;
+
+        let mut attr = lato_attribute((0.0, 0.0, 0.0, 1.0));
+        attr.line_layout = Arc::new(layout);
+        rope.set_attributes(0..rope.len(), attr);
+
+        rope
+    }
+
+    ///
+    /// The bounds of the glyph origins in a laid out cache: (min_x, max_x, min_y, max_y)
+    ///
+    fn glyph_origin_bounds(cache: &RichTextLayoutCache) -> (f32, f32, f32, f32) {
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+
+        for line in &cache.lines {
+            for run in &line.runs {
+                for glyph in &run.glyphs {
+                    min_x = min_x.min(glyph.location.0);
+                    max_x = max_x.max(glyph.location.0);
+                    min_y = min_y.min(glyph.location.1);
+                    max_y = max_y.max(glyph.location.1);
+                }
+            }
+        }
+
+        (min_x, max_x, min_y, max_y)
+    }
+
+    ///
+    /// `size()` must contain the glyphs that are actually drawn: callers use it to position, clip and
+    /// allocate space for the laid out text, so the drawn glyphs must fall inside the reported box.
+    ///
+    /// This is the left-aligned control, where the reported width matches the drawn text.
+    ///
+    #[test]
+    fn test_size_covers_rendered_glyphs_left_aligned() {
+        let rope = aligned_rope("Hi", TextAlignment::Left);
+
+        let mut cache = test_layout_cache();
+        cache.layout(&rope, 1000.0, 18.0);
+
+        let (min_x, max_x, min_y, max_y) = glyph_origin_bounds(&cache);
+        let (width, height) = cache.size();
+
+        assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
+        assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
+        assert!(min_y >= -height - 0.01, "glyph drawn below the layout (min_y = {}, size = {:?})", min_y, cache.size());
+        assert!(max_y <= 0.01, "glyph drawn above the layout (max_y = {}, size = {:?})", max_y, cache.size());
+    }
+
+    ///
+    /// `size()` currently reports the pre-alignment pen width (`LineLayoutState::x_pos`), not the extent of
+    /// the drawn glyphs. For right-aligned text the glyphs are shifted to the right edge of `max_width`, so
+    /// they end up far outside the reported `size()` (which stays at the measured text width).
+    ///
+    #[test]
+    fn test_size_covers_rendered_glyphs_right_aligned() {
+        let rope = aligned_rope("Hi", TextAlignment::Right);
+
+        let mut cache = test_layout_cache();
+        cache.layout(&rope, 1000.0, 18.0);
+
+        let (min_x, max_x, _, _) = glyph_origin_bounds(&cache);
+        let (width, _)           = cache.size();
+
+        // The glyphs are shifted towards the right edge of the layout, so they should still be covered by
+        // the reported size (the bug is that the reported width is only the measured text width).
+        assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
+        assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
+    }
+
+    ///
+    /// As for the right-aligned case: centre-aligned glyphs are shifted by roughly half of `max_width`, which
+    /// puts them outside the reported `size()`.
+    ///
+    #[test]
+    fn test_size_covers_rendered_glyphs_center_aligned() {
+        let rope = aligned_rope("Hi", TextAlignment::Center);
+
+        let mut cache = test_layout_cache();
+        cache.layout(&rope, 1000.0, 18.0);
+
+        let (min_x, max_x, _, _) = glyph_origin_bounds(&cache);
+        let (width, _)           = cache.size();
+
+        assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
+        assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
+    }
 }
