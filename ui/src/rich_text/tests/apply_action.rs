@@ -389,7 +389,7 @@ fn test_apply_action_before_first_rendered_cell() {
     let mut cache = test_layout_cache();
     cache.layout(&suffix, 1000.0, 18.0);
     cache.lines[0].range          = 2..3;
-    cache.lines[0].runs[0].range  = 2..3;
+    cache.lines[0].runs[0].range  = 0..1;
     cache.rope                    = rope.clone();
 
     // Give the previously skipped cells a bundled font, so that they should now be included in the layout
@@ -439,7 +439,7 @@ fn test_apply_action_before_first_rendered_cell_with_trailing_newline() {
     assert_eq!(cache.lines[1].range, 0..0);
 
     cache.lines[0].range          = 2..4;
-    cache.lines[0].runs[0].range  = 2..3;
+    cache.lines[0].runs[0].range  = 0..1;
     cache.rope                    = rope.clone();
 
     // The trailing empty line must not prevent the skipped prefix from being re-laid out
@@ -613,4 +613,57 @@ fn test_apply_action_random_batch_matches_full_relayout() {
 
         assert_layouts_match(&cache, &full, &format!("iteration {} actions {:?}", iteration, actions));
     }
+}
+
+#[test]
+fn test_runs_store_ranges_relative_to_their_line() {
+    // Runs are stored relative to the start of their line, so a run on a line that doesn't start at 0 still has
+    // a range that starts at 0. This is what lets a re-used line move along the rope without its runs being
+    // rewritten.
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("AAA\nBBB");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+
+    assert_eq!(cache.lines.len(), 2);
+    assert_eq!(cache.lines[1].range, 4..7);
+    assert_eq!(cache.lines[1].runs[0].range, 0..3);
+
+    // The absolute range of the run is recovered from the line's position
+    let run = &cache.lines[1].runs[0];
+    assert_eq!((cache.lines[1].range.start + run.range.start)..(cache.lines[1].range.start + run.range.end), 4..7);
+}
+
+#[test]
+fn test_length_change_leaves_reused_tail_runs_untouched() {
+    // Inserting cells before a re-used line shifts that line's own range, but the runs on it are stored relative
+    // to the line, so they must be left exactly as they were (and still describe the correct absolute cells)
+    let mut cache = test_layout_cache();
+
+    let mut rope = test_rope("AAA\nBBB\nCCC");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    cache.layout(&rope, 1000.0, 18.0);
+    assert_eq!(cache.lines.len(), 3);
+    assert_eq!(cache.lines[2].range, 8..11);
+
+    let run_range_before = cache.lines[2].runs[0].range.clone();
+    assert_eq!(run_range_before, 0..3);
+
+    // Insert a cell at the end of the first line: the last line is re-used and shifts by one cell
+    let action = RopeAction::Replace(3..3, b"Z".to_vec());
+    cache.apply_action(std::iter::once(action.clone()));
+
+    assert_eq!(cache.lines[2].range, 9..12);
+    assert_eq!(cache.lines[2].runs[0].range, run_range_before);
+
+    // It must still match a full re-layout
+    rope.edit(action);
+
+    let mut full = test_layout_cache();
+    full.layout(&rope, 1000.0, 18.0);
+
+    assert_layouts_match(&cache, &full, "length change + reused tail");
 }

@@ -115,7 +115,7 @@ pub(super) fn assert_layouts_match(actual: &RichTextLayoutCache, expected: &Rich
         assert_eq!(actual.baseline, expected.baseline, "{}", context);
         assert_eq!(actual.width, expected.width, "{}", context);
         assert_eq!(actual.height, expected.height, "{}", context);
-        assert_eq!(actual.cum_height, expected.cum_height, "{}", context);
+        assert_eq!(actual.height_so_far, expected.height_so_far, "{}", context);
         assert_eq!(actual.runs.len(), expected.runs.len(), "{}", context);
 
         for (actual_run, expected_run) in actual.runs.iter().zip(expected.runs.iter()) {

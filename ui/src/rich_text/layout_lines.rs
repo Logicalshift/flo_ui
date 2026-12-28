@@ -13,7 +13,10 @@ use std::ops::{Range};
 ///
 #[derive(Clone, Debug)]
 pub(super) struct RichTextLayoutRun {
-    /// The range of cells in the rope that this run covers
+    /// The range of cells within the line that this run covers (`start` is an offset from the line's start)
+    ///
+    /// Storing the range relative to the line means that moving a line along the rope (eg, because an edit
+    /// before it changed the length of the text) doesn't require the runs it contains to be updated.
     pub(super) range: Range<usize>,
 
     /// The font that this run is drawn in
@@ -56,7 +59,7 @@ pub(super) struct RichTextLayoutLine {
     ///
     /// This is a running total so that the height of a prefix of the layout can be found without re-summing it
     /// (and it's accumulated in line order so it matches what a full re-layout would produce exactly).
-    pub(super) cum_height: f32,
+    pub(super) height_so_far: f32,
 
     /// The runs of text on this line
     pub(super) runs: Vec<RichTextLayoutRun>,
@@ -193,20 +196,24 @@ impl LineLayoutState {
             glyph.location.0 += self.x_pos;
         }
 
-        // Record the cells that this run covers
+        // Record the cells that this run covers (relative to the start of the line, so that the runs of a
+        // re-used line don't need to be updated when the line moves along the rope)
         self.extend_cell_range(cell_range.clone());
         self.has_content = true;
+
+        let line_start = self.cell_range.as_ref().map(|range| range.start).unwrap_or(cell_range.start);
+        let run_range  = (cell_range.start - line_start)..(cell_range.end - line_start);
 
         // Add the run, merging it with the previous run if it uses the same font and colour
         match self.runs.last_mut() {
             Some(run) if run.font == font.id() && run.color == color => {
-                run.range.end       = cell_range.end;
+                run.range.end       = run_range.end;
                 run.glyphs.append(glyphs);
             },
 
             _                       => {
                 self.runs.push(RichTextLayoutRun {
-                    range:      cell_range,
+                    range:      run_range,
                     font:       font.id(),
                     color:      color,
                     glyphs:     mem::take(glyphs),
@@ -250,7 +257,7 @@ impl LineLayoutState {
             baseline:     self.baseline,
             width:        width,
             height:       self.height(em_size),
-            cum_height:   0.0,
+            height_so_far:   0.0,
             runs:         mem::take(&mut self.runs),
         }
     }

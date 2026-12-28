@@ -120,7 +120,7 @@ fn test_size_after_editing_widest_line() {
         assert_eq!(incremental.range, expected.range);
         assert_eq!(incremental.width, expected.width);
         assert_eq!(incremental.height, expected.height);
-        assert_eq!(incremental.cum_height, expected.cum_height);
+        assert_eq!(incremental.height_so_far, expected.height_so_far);
     }
 }
 
@@ -155,6 +155,6 @@ fn test_size_after_appending_after_trailing_newline() {
         assert_eq!(incremental.y_offset, expected.y_offset);
         assert_eq!(incremental.width, expected.width);
         assert_eq!(incremental.height, expected.height);
-        assert_eq!(incremental.cum_height, expected.cum_height);
+        assert_eq!(incremental.height_so_far, expected.height_so_far);
     }
 }

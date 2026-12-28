@@ -114,7 +114,7 @@ impl RichTextLayoutCache {
         self.em_size    = em_size;
 
         // Calculate the size of the laid out text (everything was just laid out, so this starts from the top)
-        let size_width  = self.recalc_size_from(0);
+        let size_width  = self.recalc_size_from(0, usize::MAX, 0);
         self.size.0     = size_width;
     }
 
@@ -300,6 +300,12 @@ impl RichTextLayoutCache {
 
         let mut reused_claims: Vec<LoadedFont> = vec![];
 
+        // The index of the first re-used line: the re-used lines are still in the coordinates of the rope before
+        // the changes, so they need to be shifted by `delta` (the lines that were just laid out are already in the
+        // coordinates of the edited rope). This is done while updating the height totals below, so there's no
+        // separate pass over the re-used tail. (`usize::MAX` means nothing is re-used.)
+        let mut reused_start = usize::MAX;
+
         if let Some(reuse_index) = reuse_index {
             // Drop the old lines that the re-layout superseded, keeping the rest to re-use (their fonts are still
             // held by the old claims, so the font IDs are still valid)
@@ -311,17 +317,10 @@ impl RichTextLayoutCache {
                 first.y_offset = self.lines.last().map(|line| -line.height).unwrap_or(0.0);
             }
 
-            // The re-used lines are still in the coordinates of the rope before the changes were applied, so shift
-            // them to match the edited rope
-            for reused_line in &mut old_suffix {
-                reused_line.range = shift_range(&reused_line.range, delta);
-
-                for run in &mut reused_line.runs {
-                    run.range = shift_range(&run.range, delta);
-                }
-            }
-
-            // Append the re-used lines in place (moving them rather than building a second vector)
+            // Append the re-used lines in place (moving them rather than building a second vector). The runs on
+            // a line are stored relative to the line, so only the line's own cell range needs shifting, which is
+            // folded into the size recalculation below.
+            reused_start = self.lines.len();
             self.lines.append(&mut old_suffix);
         } else {
             // Finish the last line (if there's anything to show)
@@ -330,8 +329,9 @@ impl RichTextLayoutCache {
             }
         }
 
-        // Update the running height totals, and find the widest line in the part that changed
-        let suffix_width = self.recalc_size_from(start_line);
+        // Update the running height totals, shift the re-used lines into the coordinates of the edited rope, and
+        // find the widest line in the part that changed
+        let suffix_width = self.recalc_size_from(start_line, reused_start, delta);
 
         // The widest line overall is the widest kept line or the widest line that was just laid out. The kept
         // lines' maximum is the previous overall maximum unless the widest line was in the replaced suffix.
@@ -365,21 +365,30 @@ impl RichTextLayoutCache {
     /// matches what a full re-layout would produce exactly (floating point addition is not associative, so a
     /// subtract/add update would drift from the value produced by summing the final lines).
     ///
+    /// Lines from `shift_from` onwards are re-used (still in the coordinates of the rope before the change), so
+    /// their cell ranges are shifted by `shift` as they're visited: this avoids a separate pass over the re-used
+    /// tail just to renumber it.
+    ///
     /// Returns the largest line width in `start_line..` (the caller combines this with the widest kept line).
     ///
-    fn recalc_size_from(&mut self, start_line: usize) -> f32 {
+    fn recalc_size_from(&mut self, start_line: usize, shift_from: usize, shift: i64) -> f32 {
         let mut height = if start_line == 0 {
             0.0
         } else {
-            self.lines[start_line - 1].cum_height
+            self.lines[start_line - 1].height_so_far
         };
 
         let mut max_width: f32 = 0.0;
 
-        for line in &mut self.lines[start_line..] {
-            height          += line.height;
-            line.cum_height  = height;
-            max_width        = max_width.max(line.width);
+        for (offset, line) in self.lines[start_line..].iter_mut().enumerate() {
+            // Re-used lines are still in the pre-change coordinates, so move them into the edited rope
+            if shift != 0 && start_line + offset >= shift_from {
+                line.range = shift_range(&line.range, shift);
+            }
+
+            height              += line.height;
+            line.height_so_far  = height;
+            max_width           = max_width.max(line.width);
         }
 
         self.size.1 = height;
