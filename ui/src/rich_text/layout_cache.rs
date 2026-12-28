@@ -404,7 +404,7 @@ impl RichTextLayoutCache {
     /// If a `region` is given, only the lines that fall within it are drawn: lines entirely above or below the
     /// region are skipped (and drawing stops once the region has been passed). The region is given in the layout's
     /// own coordinates — the same space as the line positions, where the top of the layout is 0 and lines run
-    /// downwards (so a line's top is `-height_so_far`). The `origin` only shifts where the glyphs are emitted, it
+    /// downwards (so a line's top is `-(height_so_far - height)`). The `origin` only shifts where the glyphs are emitted, it
     /// doesn't change which lines are visible. Only the vertical axis is considered — text is generally tall
     /// rather than wide, so clipping horizontally isn't done. The clipping is approximate: a line that overlaps
     /// the region by even a small amount is drawn in full rather than being clipped to the edge.
@@ -430,7 +430,7 @@ impl RichTextLayoutCache {
 
         // The region is given in the layout's own coordinates (the top of the layout is 0 and lines run
         // downwards), so work out the vertical bounds of the lines that should be drawn. A line's top is
-        // `-height_so_far` and its bottom is `top - height`, both in this space.
+        // `-(height_so_far - height)` and its bottom is `-height_so_far`, both in this space.
         //
         // Only the vertical axis is considered (text is generally tall rather than wide), and the bounds are
         // widened slightly so that a line that overlaps the region is drawn in full rather than being clipped at
@@ -446,16 +446,16 @@ impl RichTextLayoutCache {
         };
 
         // Find the first line that could be visible. The lines are laid out top to bottom, so their tops
-        // decrease monotonically (each line's top is `-height_so_far`, and the heights are non-negative): the
-        // first line whose top is at or above the top of the region is guaranteed to overlap the region (it
-        // starts within or above the region and extends downwards). This is a binary search over the running
+        // decrease monotonically (each line's top is the negated total height of the lines before it, and the
+        // heights are non-negative): the first line whose top is at or below the top of the region is the first
+        // line that starts within the region (or below it, in which case nothing after it is visible either). This is a binary search over the running
         // height totals rather than a walk from the start.
         //
         // (The search uses the line's top rather than its bottom because the top is guaranteed to be monotonic,
         // whereas the bottom — `top - height` — is not if a line is much shorter than the line before it. A line
         // *before* the one found can still reach down into the region if it's tall, so the start is wound back
         // below to include any such lines.)
-        let mut start_line = if region.is_some() {
+        let start_line = if region.is_some() {
             let mut start = self.lines.partition_point(|line| line.top() > region_top);
 
             // Wind back over the lines above the region: a line whose bottom reaches down to or past the top of
@@ -473,12 +473,19 @@ impl RichTextLayoutCache {
 
         // The lines store their position relative to the previous line, and their glyphs relative to their own
         // baseline, so walk them while keeping track of the absolute position of each line. `line_top` is the top
-        // of the current line in the layout's own coordinates (it starts at 0 for the first line and decreases as
-        // the layout grows downwards).
-        let mut line_top = 0.0;
+        // of the current line in the layout's own coordinates (it is 0 for the first line and decreases as the
+        // layout grows downwards).
+        //
+        // When drawing starts part way through the layout, the walk starts from the top of the first drawn line.
+        // Each line's `y_offset` is the negated height of the line before it, so the top of a line is exactly
+        // `-height_so_far` of the previous line: this is the same sum (accumulated in the same order) that walking
+        // the `y_offset` chain from the start would produce, so clipping doesn't move any glyphs.
+        let mut line_top = if start_line == 0 { 0.0 } else { -self.lines[start_line - 1].height_so_far };
 
-        for line in &self.lines[start_line..] {
-            line_top += line.y_offset;
+        for (idx, line) in self.lines[start_line..].iter().enumerate() {
+            if idx > 0 {
+                line_top += line.y_offset;
+            }
 
             // Once a line is entirely below the region, every following line is too (the layout grows
             // downwards), so there's no point drawing the rest of the layout

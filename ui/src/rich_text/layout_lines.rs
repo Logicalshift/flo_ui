@@ -69,12 +69,13 @@ impl RichTextLayoutLine {
     ///
     /// The y position of the top of this line, relative to the top of the layout
     ///
-    /// (The layout grows downwards from the top left, so this is negative: it's `-height_so_far`. It's used to
-    /// find the lines that fall within a region without walking the chain of per-line offsets.)
+    /// (The layout grows downwards from the top left, so this is negative: `height_so_far` includes this line's
+    /// own height, so the top is `-(height_so_far - height)`. It's used to find the lines that fall within a
+    /// region without walking the chain of per-line offsets.)
     ///
     #[inline]
     pub(super) fn top(&self) -> f32 {
-        -self.height_so_far
+        -(self.height_so_far - self.height)
     }
 }
 
