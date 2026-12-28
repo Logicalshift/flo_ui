@@ -46,7 +46,7 @@ struct RichTextLayoutLine {
     /// The y position of the baseline for this line, relative to the top of the layout
     baseline: f32,
 
-    /// The width of this line (the pen position after the last glyph that was placed on it)
+    /// The width of this line: the x position of the right edge of its content after text alignment
     width: f32,
 
     /// The height of this line (including the line gap)
@@ -238,10 +238,20 @@ impl LineLayoutState {
             }
         }
 
+        // The width of the line is the position of the right edge of its content *after* alignment: the
+        // reported size must cover the glyphs that are actually drawn, and right/centre alignment shifts
+        // them to the right (so the unshifted pen position would under-report the width). Lines with no
+        // content (eg, an empty line created by a newline) have no width regardless of the alignment.
+        let width = if self.has_content {
+            self.x_pos + offset
+        } else {
+            0.0
+        };
+
         RichTextLayoutLine {
             range:        self.cell_range.take().unwrap_or(0..0),
             baseline:     self.baseline,
-            width:        self.x_pos,
+            width:        width,
             height:       self.height(em_size),
             runs:         mem::take(&mut self.runs),
         }
@@ -1473,5 +1483,25 @@ mod test {
 
         assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
         assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
+    }
+
+    ///
+    /// An empty line (eg, one produced by a trailing newline) has no content, so it must report a width of 0
+    /// even when the alignment is right/centre (otherwise a lone empty line would inflate `size()` to
+    /// `max_width`).
+    ///
+    #[test]
+    fn test_size_ignores_empty_lines_for_aligned_text() {
+        let rope = aligned_rope("Hi\n", TextAlignment::Right);
+
+        let mut cache = test_layout_cache();
+        cache.layout(&rope, 1000.0, 18.0);
+
+        assert_eq!(cache.lines.len(), 2);
+        assert_eq!(cache.lines[1].range, 0..0);
+        assert_eq!(cache.lines[1].width, 0.0);
+
+        // The first (right-aligned) line still reports the width of the layout box
+        assert_eq!(cache.lines[0].width, 1000.0);
     }
 }
