@@ -1,6 +1,7 @@
 use super::helpers::*;
 
 use flo_draw::canvas::*;
+use flo_rope::{Rope, RopeAction, RopeMut};
 
 ///
 /// `size()` must contain the glyphs that are actually drawn: callers use it to position, clip and
@@ -81,4 +82,79 @@ fn test_size_ignores_empty_lines_for_aligned_text() {
 
     // The first (right-aligned) line still reports the width of the layout box
     assert_eq!(cache.lines[0].width, 1000.0);
+}
+
+///
+/// The cached size must stay correct when an edit replaces the widest line but leaves the lines before it
+/// intact (the bookkeeping re-uses the previous maximum width unless the widest line was in the replaced part).
+///
+#[test]
+fn test_size_after_editing_widest_line() {
+    // Four lines of differing widths, with the widest in the middle ('WIDEST LINE HERE')
+    let mut rope = test_rope("a\nbb\nWIDEST LINE HERE\nd");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    let mut cache = test_layout_cache();
+    cache.layout(&rope, 1000.0, 18.0);
+    assert_eq!(cache.lines.len(), 4);
+
+    let widest_before = cache.size().0;
+
+    // Replace the widest line with something short, so the widest line is removed from the layout
+    // ('WIDEST LINE HERE' is at cells 5..21)
+    let action = RopeAction::Replace(5..21, b"W".to_vec());
+    cache.apply_action(std::iter::once(action.clone()));
+
+    // The reported width must have shrunk, and must match a full re-layout of the edited rope exactly
+    assert!(cache.size().0 < widest_before);
+
+    rope.edit(action);
+
+    let mut full = test_layout_cache();
+    full.layout(&rope, 1000.0, 18.0);
+
+    assert_eq!(cache.size(), full.size());
+    assert_eq!(cache.lines.len(), full.lines.len());
+
+    for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
+        assert_eq!(incremental.range, expected.range);
+        assert_eq!(incremental.width, expected.width);
+        assert_eq!(incremental.height, expected.height);
+        assert_eq!(incremental.cum_height, expected.cum_height);
+    }
+}
+
+///
+/// Appending at the end (including after a trailing newline, which leaves a final empty line with no position)
+/// must still find the right place to re-lay out from.
+///
+#[test]
+fn test_size_after_appending_after_trailing_newline() {
+    let mut rope = test_rope("one\ntwo\n");
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+
+    let mut cache = test_layout_cache();
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // The trailing newline leaves an empty final line
+    assert_eq!(cache.lines.last().map(|line| line.range.clone()), Some(0..0));
+
+    let action = RopeAction::Replace(rope.len()..rope.len(), b"three".to_vec());
+    cache.apply_action(std::iter::once(action.clone()));
+
+    rope.edit(action);
+
+    let mut full = test_layout_cache();
+    full.layout(&rope, 1000.0, 18.0);
+
+    assert_eq!(cache.size(), full.size());
+    assert_eq!(cache.lines.len(), full.lines.len());
+
+    for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
+        assert_eq!(incremental.range, expected.range);
+        assert_eq!(incremental.y_offset, expected.y_offset);
+        assert_eq!(incremental.width, expected.width);
+        assert_eq!(incremental.height, expected.height);
+        assert_eq!(incremental.cum_height, expected.cum_height);
+    }
 }

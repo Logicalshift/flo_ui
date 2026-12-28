@@ -52,6 +52,12 @@ pub(super) struct RichTextLayoutLine {
     /// The height of this line (including the line gap)
     pub(super) height: f32,
 
+    /// The total height of all of the lines up to and including this one, from the top of the layout
+    ///
+    /// This is a running total so that the height of a prefix of the layout can be found without re-summing it
+    /// (and it's accumulated in line order so it matches what a full re-layout would produce exactly).
+    pub(super) cum_height: f32,
+
     /// The runs of text on this line
     pub(super) runs: Vec<RichTextLayoutRun>,
 }
@@ -244,6 +250,7 @@ impl LineLayoutState {
             baseline:     self.baseline,
             width:        width,
             height:       self.height(em_size),
+            cum_height:   0.0,
             runs:         mem::take(&mut self.runs),
         }
     }

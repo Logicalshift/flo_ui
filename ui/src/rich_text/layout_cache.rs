@@ -113,8 +113,9 @@ impl RichTextLayoutCache {
         self.max_width  = max_width;
         self.em_size    = em_size;
 
-        // Calculate the size of the laid out text
-        self.update_size();
+        // Calculate the size of the laid out text (everything was just laid out, so this starts from the top)
+        let size_width  = self.recalc_size_from(0);
+        self.size.0     = size_width;
     }
 
     ///
@@ -216,21 +217,29 @@ impl RichTextLayoutCache {
     /// Returns None if there's nothing laid out (in which case a full re-layout is needed).
     ///
     fn find_relayout_start(&self, range_start: usize) -> Option<(usize, usize)> {
+        // Nothing has been laid out yet, so a full re-layout is needed
+        if self.lines.is_empty() {
+            return None;
+        }
+
+        // Line ranges are ordered, so the first line that extends past the start of the change can be found with
+        // a binary search. The exception is a trailing empty line (eg, after a final newline), which has no
+        // position (its range is empty), so it's left to the 'appended at the end' fallback below.
+        let searchable_len = if self.lines.last().map_or(false, |line| line.range.end <= line.range.start) {
+            self.lines.len() - 1
+        } else {
+            self.lines.len()
+        };
+
         // The first line that extends past the start of the change is the first line that could be affected by it
-        let first_affected = self.lines.iter().position(|line| line.range.end > range_start);
+        let first_affected = self.lines[..searchable_len].partition_point(|line| line.range.end <= range_start);
 
-        let first_affected = match first_affected {
-            Some(idx)  => idx,
-
-            None       => {
-                // No line extends past the start of the change (it's at or past the end of the laid out text):
-                // re-layout from the last line so that text appended at the end is picked up
-                if self.lines.is_empty() {
-                    return None;
-                }
-
-                self.lines.len() - 1
-            },
+        let first_affected = if first_affected < searchable_len {
+            first_affected
+        } else {
+            // No line extends past the change (it's at or past the end of the laid out text): re-layout from the
+            // last line so that text appended at the end is picked up
+            self.lines.len() - 1
         };
 
         // The line before the first affected line may also be affected: a wrapped line that ends in whitespace
@@ -269,38 +278,42 @@ impl RichTextLayoutCache {
         // re-used, while the new layout is being generated.
         let old_claims = mem::take(&mut self.claimed_fonts);
 
-        // Keep the lines before the first affected line, and remember the old lines that we might be able to
-        // re-use (in the coordinates of the rope before the changes were applied)
-        let mut lines: Vec<RichTextLayoutLine>      = self.lines.drain(..start_line).collect();
-        let mut old_suffix: Vec<RichTextLayoutLine> = mem::take(&mut self.lines);
+        // The width of the layout before this change, and the widest line in the part that's about to be re-laid
+        // out (used to decide whether the widest line survives in the part that's kept)
+        let old_total_width = self.size.0;
+
+        // Peel the old suffix off, keeping the lines before the first affected line in place in `self.lines` (this
+        // only moves the suffix, and the re-laid-out lines are appended in place rather than into a second vector)
+        let mut old_suffix: Vec<RichTextLayoutLine> = self.lines.split_off(start_line);
+        let old_suffix_width = old_suffix.iter().map(|line| line.width).fold(0.0, f32::max);
 
         // The first affected line is positioned relative to the last line that was kept
-        let start_offset    = lines.last().map(|line| -line.height).unwrap_or(0.0);
+        let start_offset    = self.lines.last().map(|line| -line.height).unwrap_or(0.0);
         let mut line        = LineLayoutState::new(start_offset);
 
         // Re-lay out the affected part of the rope, stopping early if we reach a point where the old layout can
         // be re-used
         let mut reuse       = SuffixReuse::new(&old_suffix, delta, edit_end);
-        let reuse_index     = layout_range(&self.fonts, &mut self.claimed_fonts, &self.rope, pos, &mut line, &mut lines, self.max_width, self.em_size, Some(&mut reuse));
+        let reuse_index     = layout_range(&self.fonts, &mut self.claimed_fonts, &self.rope, pos, &mut line, &mut self.lines, self.max_width, self.em_size, Some(&mut reuse));
 
         drop(reuse);
 
         let mut reused_claims: Vec<LoadedFont> = vec![];
 
         if let Some(reuse_index) = reuse_index {
-            // The rest of the old layout can be used as-is: take it out and claim the fonts it uses (the old
-            // claims are still held, so the font IDs are still valid)
-            let mut reused  = old_suffix.split_off(reuse_index);
-            reused_claims   = claim_fonts_for_lines(&self.fonts, &reused);
+            // Drop the old lines that the re-layout superseded, keeping the rest to re-use (their fonts are still
+            // held by the old claims, so the font IDs are still valid)
+            old_suffix.drain(..reuse_index);
+            reused_claims = claim_fonts_for_lines(&self.fonts, &old_suffix);
 
             // The first re-used line is positioned relative to the last line that was laid out
-            if let Some(first) = reused.first_mut() {
-                first.y_offset = lines.last().map(|line| -line.height).unwrap_or(0.0);
+            if let Some(first) = old_suffix.first_mut() {
+                first.y_offset = self.lines.last().map(|line| -line.height).unwrap_or(0.0);
             }
 
-            // The re-used lines are still in the coordinates of the rope before the action was applied, so shift
+            // The re-used lines are still in the coordinates of the rope before the changes were applied, so shift
             // them to match the edited rope
-            for reused_line in &mut reused {
+            for reused_line in &mut old_suffix {
                 reused_line.range = shift_range(&reused_line.range, delta);
 
                 for run in &mut reused_line.runs {
@@ -308,16 +321,30 @@ impl RichTextLayoutCache {
                 }
             }
 
-            lines.extend(reused);
+            // Append the re-used lines in place (moving them rather than building a second vector)
+            self.lines.append(&mut old_suffix);
         } else {
             // Finish the last line (if there's anything to show)
-            if line.has_content || !lines.is_empty() {
-                lines.push(line.finish(self.max_width, self.em_size));
+            if line.has_content || !self.lines.is_empty() {
+                self.lines.push(line.finish(self.max_width, self.em_size));
             }
         }
 
-        // Store the layout
-        self.lines = lines;
+        // Update the running height totals, and find the widest line in the part that changed
+        let suffix_width = self.recalc_size_from(start_line);
+
+        // The widest line overall is the widest kept line or the widest line that was just laid out. The kept
+        // lines' maximum is the previous overall maximum unless the widest line was in the replaced suffix.
+        let kept_width = if start_line == 0 {
+            0.0
+        } else if old_suffix_width < old_total_width {
+            // The widest line was not in the replaced suffix, so it's still in the kept part
+            old_total_width
+        } else {
+            // The widest line may have been in the replaced suffix, so re-check the kept lines
+            self.lines[..start_line].iter().map(|line| line.width).fold(0.0, f32::max)
+        };
+        self.size.0 = kept_width.max(suffix_width);
 
         // The fonts claimed for the kept and re-used lines are added on top of the fonts claimed by the re-layout
         self.claimed_fonts.extend(kept_claims);
@@ -329,18 +356,35 @@ impl RichTextLayoutCache {
                 fonts.release(&font);
             }
         }
-
-        // Calculate the size of the laid out text
-        self.update_size();
     }
 
     ///
-    /// Calculates the size of the laid out text from the lines
+    /// Recalculates the cached size after the lines from `start_line` have been (re)built
     ///
-    fn update_size(&mut self) {
-        let width   = self.lines.iter().map(|line| line.width).fold(0.0, f32::max);
-        let height  = self.lines.iter().map(|line| line.height).sum();
-        self.size   = (width, height);
+    /// The heights are accumulated in line order, continuing from the last kept line, so that the cached total
+    /// matches what a full re-layout would produce exactly (floating point addition is not associative, so a
+    /// subtract/add update would drift from the value produced by summing the final lines).
+    ///
+    /// Returns the largest line width in `start_line..` (the caller combines this with the widest kept line).
+    ///
+    fn recalc_size_from(&mut self, start_line: usize) -> f32 {
+        let mut height = if start_line == 0 {
+            0.0
+        } else {
+            self.lines[start_line - 1].cum_height
+        };
+
+        let mut max_width: f32 = 0.0;
+
+        for line in &mut self.lines[start_line..] {
+            height          += line.height;
+            line.cum_height  = height;
+            max_width        = max_width.max(line.width);
+        }
+
+        self.size.1 = height;
+
+        max_width
     }
 
     ///
