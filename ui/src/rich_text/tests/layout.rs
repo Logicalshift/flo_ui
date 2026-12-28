@@ -312,9 +312,9 @@ fn test_draw_region_culls_lines_outside_the_region() {
     // A region covering only the middle line (line 2) should draw the middle line and not the lines far above
     // or below it. The region is given in layout coordinates (the same space as the line tops), where the top of
     // the layout is 0 and lines run downwards, so line 2's top is `tops[2]` (negative) and its bottom is
-    // `tops[2] - height`.
+    // `tops[2] - height`. UiRect's origin is its bottom edge, so the region starts at the line's bottom.
     let line_height = cache.lines[2].height;
-    let region      = UiRect::new(UiPoint(0.0, tops[2] as f64), UiSize(1000.0, line_height as f64));
+    let region      = UiRect::new(UiPoint(0.0, (tops[2] - line_height) as f64), UiSize(1000.0, line_height as f64));
 
     let mut middle = vec![];
     cache.draw(&mut middle, (0.0, 0.0), Some(region));
@@ -343,8 +343,9 @@ fn test_draw_region_below_the_last_line_draws_nothing() {
     cache.layout(&rope, 1000.0, 18.0);
 
     // A region entirely below the bottom of the layout should not draw any of the lines. The bottom of the
-    // layout is `-size().1` in layout coordinates, so a region starting well below that is entirely outside.
-    let region = UiRect::new(UiPoint(0.0, -(cache.size().1 + 100.0) as f64), UiSize(1000.0, 50.0));
+    // layout is `-size().1` in layout coordinates, so a region whose top (origin + height, as UiRect's origin is
+    // its bottom edge) is well below that is entirely outside.
+    let region = UiRect::new(UiPoint(0.0, -(cache.size().1 + 150.0) as f64), UiSize(1000.0, 50.0));
 
     let mut drawing = vec![];
     cache.draw(&mut drawing, (0.0, 0.0), Some(region));
@@ -358,9 +359,9 @@ fn test_draw_region_above_the_first_line_draws_nothing() {
     cache.layout(&rope, 1000.0, 18.0);
 
     // A region entirely above the top of the layout should not draw any of the lines. The top of the layout is
-    // 0 in layout coordinates and lines run downwards (negative), so a region whose bottom is above 0 (a positive
-    // top with a small height, giving a bottom still above 0) is entirely outside.
-    let region = UiRect::new(UiPoint(0.0, 60.0), UiSize(1000.0, 50.0));
+    // 0 in layout coordinates and lines run downwards (negative), so a region whose bottom is above 0 is entirely
+    // outside (UiRect's origin is its bottom edge, so this region covers 10..60).
+    let region = UiRect::new(UiPoint(0.0, 10.0), UiSize(1000.0, 50.0));
 
     let mut drawing = vec![];
     cache.draw(&mut drawing, (0.0, 0.0), Some(region));
@@ -374,9 +375,9 @@ fn test_draw_region_matching_full_layout_draws_everything() {
     cache.layout(&rope, 1000.0, 18.0);
 
     // A region that covers the whole layout should draw every line, matching an unclipped draw. The layout runs
-    // from 0 (top) down to `-size().1` (bottom) in layout coordinates, so the region's top is 0 and its height is
-    // `size().1`.
-    let region = UiRect::new(UiPoint(0.0, 0.0), UiSize(1000.0, cache.size().1 as f64));
+    // from 0 (top) down to `-size().1` (bottom) in layout coordinates, so the region's origin (its bottom edge)
+    // is `-size().1` and its height is `size().1`.
+    let region = UiRect::new(UiPoint(0.0, -cache.size().1 as f64), UiSize(1000.0, cache.size().1 as f64));
 
     let mut clipped = vec![];
     cache.draw(&mut clipped, (0.0, 0.0), Some(region));
@@ -403,7 +404,7 @@ fn test_draw_region_includes_line_that_reaches_into_it() {
     // A region whose top is just below the first line's top, so the first line's bottom (top - height) is below
     // the region's top and reaches into it. In layout coordinates the region's top is a little below tops[0].
     let region_top = tops[0] - height / 2.0;
-    let region     = UiRect::new(UiPoint(0.0, region_top as f64), UiSize(1000.0, height as f64));
+    let region     = UiRect::new(UiPoint(0.0, (region_top - height) as f64), UiSize(1000.0, height as f64));
 
     let mut drawing = vec![];
     cache.draw(&mut drawing, (0.0, 0.0), Some(region));
@@ -428,7 +429,7 @@ fn test_draw_region_at_the_top_draws_the_first_lines() {
     cache.layout(&rope, 1000.0, 18.0);
 
     let height = cache.lines[0].height;
-    let region = UiRect::new(UiPoint(0.0, 0.0), UiSize(1000.0, height as f64));
+    let region = UiRect::new(UiPoint(0.0, -height as f64), UiSize(1000.0, height as f64));
 
     let mut drawing = vec![];
     cache.draw(&mut drawing, (0.0, 0.0), Some(region));

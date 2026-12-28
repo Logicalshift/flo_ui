@@ -404,8 +404,10 @@ impl RichTextLayoutCache {
     /// If a `region` is given, only the lines that fall within it are drawn: lines entirely above or below the
     /// region are skipped (and drawing stops once the region has been passed). The region is given in the layout's
     /// own coordinates — the same space as the line positions, where the top of the layout is 0 and lines run
-    /// downwards (so a line's top is `-(height_so_far - height)`). The `origin` only shifts where the glyphs are emitted, it
-    /// doesn't change which lines are visible. Only the vertical axis is considered — text is generally tall
+    /// downwards (so a line's top is `-(height_so_far - height)`). It follows the usual `UiRect` convention: the
+    /// rect's origin is its bottom-left corner and its size extends upwards, so a region covering the first `h`
+    /// units of the layout is `UiRect::new(UiPoint(0.0, -h), UiSize(width, h))`. The `origin` only shifts where
+    /// the glyphs are emitted, it doesn't change which lines are visible. Only the vertical axis is considered — text is generally tall
     /// rather than wide, so clipping horizontally isn't done. The clipping is approximate: a line that overlaps
     /// the region by even a small amount is drawn in full rather than being clipped to the edge.
     ///
@@ -430,15 +432,16 @@ impl RichTextLayoutCache {
 
         // The region is given in the layout's own coordinates (the top of the layout is 0 and lines run
         // downwards), so work out the vertical bounds of the lines that should be drawn. A line's top is
-        // `-(height_so_far - height)` and its bottom is `-height_so_far`, both in this space.
+        // `-(height_so_far - height)` and its bottom is `-height_so_far`, both in this space. The rect's origin is
+        // its bottom edge and its size extends upwards (the `UiRect` convention, matching its `min()`/`max()`).
         //
         // Only the vertical axis is considered (text is generally tall rather than wide), and the bounds are
         // widened slightly so that a line that overlaps the region is drawn in full rather than being clipped at
         // the edge.
         let (region_top, region_bottom) = match region {
             Some(rect) => {
-                let top    = rect.0.1 as f32;
-                let bottom = top - rect.1.1 as f32;
+                let bottom = rect.0.1 as f32;
+                let top    = bottom + rect.1.1 as f32;
                 (top + 1.0, bottom - 1.0)
             },
 

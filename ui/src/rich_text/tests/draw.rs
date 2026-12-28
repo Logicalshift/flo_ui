@@ -50,9 +50,11 @@ fn test_draw_region_culls_using_actual_line_bounds() {
     // uses internally, so using it here would make this test unable to detect a top/bottom mix-up.
     let tops = line_tops_from_offsets(&cache);
     let target = 2;
+    // (UiRect's origin is its bottom edge, so the region starts at the line's bottom and extends up to its top)
+    let height = cache.lines[target].height;
     let region = UiRect::new(
-        UiPoint(0.0, tops[target] as f64),
-        UiSize(1000.0, cache.lines[target].height as f64),
+        UiPoint(0.0, (tops[target] - height) as f64),
+        UiSize(1000.0, height as f64),
     );
 
     let mut all = vec![];
@@ -83,9 +85,10 @@ fn test_draw_region_preserves_positions_when_start_line_is_not_zero() {
     // actual line top obtained from the y_offset chain, independently of the clipping implementation.
     let tops = line_tops_from_offsets(&cache);
     let target = 4;
+    let height = cache.lines[target].height;
     let region = UiRect::new(
-        UiPoint(0.0, tops[target] as f64),
-        UiSize(1000.0, cache.lines[target].height as f64),
+        UiPoint(0.0, (tops[target] - height) as f64),
+        UiSize(1000.0, height as f64),
     );
 
     let mut all = vec![];
