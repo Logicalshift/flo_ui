@@ -68,14 +68,6 @@ impl RichTextLayoutCache {
     }
 
     ///
-    /// The rope that this layout is based on
-    ///
-    /// The rope is kept up to date as `RopeAction`s are applied with `apply_action()`.
-    ///
-    #[inline]
-    pub fn rope(&self) -> &RichText { &self.rope }
-
-    ///
     /// The size of the laid out text (width, height)
     ///
     #[inline]
