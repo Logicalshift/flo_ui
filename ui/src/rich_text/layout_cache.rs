@@ -1,4 +1,5 @@
 use super::font_cache::*;
+use super::font_claims::*;
 use super::layout_engine::*;
 use super::layout_lines::*;
 use super::rope_cells::*;
@@ -36,8 +37,9 @@ pub struct RichTextLayoutCache {
     /// The lines that have been laid out
     pub(super) lines: Vec<RichTextLayoutLine>,
 
-    /// The fonts that have been claimed by this layout (these are released when the layout is replaced or the cache is dropped)
-    claimed_fonts: Vec<LoadedFont>,
+    /// The fonts that have been claimed by this layout, and how many runs use each one (a font is released when no
+    /// run uses it any more, when the layout is replaced, or when the cache is dropped)
+    pub(super) font_claims: FontClaims,
 
     /// The size of the laid out text (width, height)
     size: (f32, f32),
@@ -58,7 +60,7 @@ impl RichTextLayoutCache {
             fonts:          fonts,
             rope:           RichText::new(),
             lines:          vec![],
-            claimed_fonts:  vec![],
+            font_claims:    FontClaims::new(),
             size:           (0.0, 0.0),
             max_width:      0.0,
             em_size:        0.0,
@@ -88,9 +90,6 @@ impl RichTextLayoutCache {
     /// their IDs aren't re-used while this layout is in effect).
     ///
     pub fn layout(&mut self, rope: &RichText, max_width: f32, em_size: f32) {
-        // Release the fonts that were claimed by the previous layout
-        self.release_fonts();
-
         // The lines that have been laid out
         let mut lines: Vec<RichTextLayoutLine>  = vec![];
 
@@ -98,11 +97,22 @@ impl RichTextLayoutCache {
         let mut line                            = LineLayoutState::new(0.0);
 
         // Lay out the text in the rope
-        let _ = layout_range(&self.fonts, &mut self.claimed_fonts, rope, 0, &mut line, &mut lines, max_width, em_size, None);
+        let mut layout_claims = vec![];
+        let _ = layout_range(&self.fonts, &mut layout_claims, rope, 0, &mut line, &mut lines, max_width, em_size, None);
 
         // Finish the last line (if there's anything to show)
         if line.has_content || !lines.is_empty() {
             lines.push(line.finish(max_width, em_size));
+        }
+
+        // Claim the fonts used by the new layout, then release the ones claimed by the previous layout (in this order so
+        // that fonts used by both stay loaded)
+        if let Ok(mut font_cache) = self.fonts.lock() {
+            let mut old_claims = mem::replace(&mut self.font_claims, FontClaims::new());
+
+            self.font_claims.add_lines(&mut font_cache, &lines);
+            old_claims.release_all(&mut font_cache);
+            release_layout_claims(&mut font_cache, layout_claims);
         }
 
         // Store the layout
@@ -269,15 +279,6 @@ impl RichTextLayoutCache {
     /// affected by the re-wrap).
     ///
     fn relayout_from(&mut self, start_line: usize, pos: usize, delta: i64, edit_end: usize) {
-        // Claim the fonts that are used by the lines that will be kept. This must happen before the existing
-        // claims are released, so that the font IDs aren't re-used while the kept lines still refer to them.
-        let kept_claims = claim_fonts_for_lines(&self.fonts, &self.lines[0..start_line]);
-
-        // Take the claims made by the previous layout out of the cache. They're released at the end (once the new
-        // layout has claimed its own fonts) so that fonts used by re-used lines stay alive, and their IDs aren't
-        // re-used, while the new layout is being generated.
-        let old_claims = mem::take(&mut self.claimed_fonts);
-
         // The width of the layout before this change, and the widest line in the part that's about to be re-laid
         // out (used to decide whether the widest line survives in the part that's kept)
         let old_total_width = self.size.0;
@@ -294,11 +295,10 @@ impl RichTextLayoutCache {
         // Re-lay out the affected part of the rope, stopping early if we reach a point where the old layout can
         // be re-used
         let mut reuse       = SuffixReuse::new(&old_suffix, delta, edit_end);
-        let reuse_index     = layout_range(&self.fonts, &mut self.claimed_fonts, &self.rope, pos, &mut line, &mut self.lines, self.max_width, self.em_size, Some(&mut reuse));
+        let mut layout_claims = vec![];
+        let reuse_index     = layout_range(&self.fonts, &mut layout_claims, &self.rope, pos, &mut line, &mut self.lines, self.max_width, self.em_size, Some(&mut reuse));
 
         drop(reuse);
-
-        let mut reused_claims: Vec<LoadedFont> = vec![];
 
         // The index of the first re-used line: the re-used lines are still in the coordinates of the rope before
         // the changes, so they need to be shifted by `delta` (the lines that were just laid out are already in the
@@ -307,10 +307,12 @@ impl RichTextLayoutCache {
         let mut reused_start = usize::MAX;
 
         if let Some(reuse_index) = reuse_index {
-            // Drop the old lines that the re-layout superseded, keeping the rest to re-use (their fonts are still
-            // held by the old claims, so the font IDs are still valid)
+            // Count the fonts used by the lines that were just laid out, and stop counting the ones used by the old
+            // lines that they superseded (the kept and re-used lines are already counted)
+            self.update_font_claims(start_line, &old_suffix[..reuse_index], layout_claims);
+
+            // Drop the old lines that the re-layout superseded, keeping the rest to re-use
             old_suffix.drain(..reuse_index);
-            reused_claims = claim_fonts_for_lines(&self.fonts, &old_suffix);
 
             // The first re-used line is positioned relative to the last line that was laid out
             if let Some(first) = old_suffix.first_mut() {
@@ -327,6 +329,9 @@ impl RichTextLayoutCache {
             if line.has_content || !self.lines.is_empty() {
                 self.lines.push(line.finish(self.max_width, self.em_size));
             }
+
+            // Everything from the start line was replaced
+            self.update_font_claims(start_line, &old_suffix, layout_claims);
         }
 
         // Update the running height totals, shift the re-used lines into the coordinates of the edited rope, and
@@ -345,16 +350,23 @@ impl RichTextLayoutCache {
             self.lines[..start_line].iter().map(|line| line.width).fold(0.0, f32::max)
         };
         self.size.0 = kept_width.max(suffix_width);
+    }
 
-        // The fonts claimed for the kept and re-used lines are added on top of the fonts claimed by the re-layout
-        self.claimed_fonts.extend(kept_claims);
-        self.claimed_fonts.extend(reused_claims);
+    ///
+    /// Updates the font claims after part of the layout has been laid out again
+    ///
+    /// The lines from `first_new_line` to the end of `self.lines` are the ones that were just laid out, and `replaced`
+    /// are the old lines that they replace. `layout_claims` are the temporary claims made while laying out the new
+    /// lines, which are released once the new lines have been counted.
+    ///
+    fn update_font_claims(&mut self, first_new_line: usize, replaced: &[RichTextLayoutLine], layout_claims: Vec<LoadedFont>) {
+        if let Ok(mut font_cache) = self.fonts.lock() {
+            // Count the new lines first, so the fonts that are used by both the new and the replaced lines aren't
+            // released (and their IDs aren't re-used) in between
+            self.font_claims.add_lines(&mut font_cache, &self.lines[first_new_line..]);
+            self.font_claims.remove_lines(&mut font_cache, replaced);
 
-        // Release the claims made by the previous layout now that the new layout has its own claims
-        if let Ok(mut fonts) = self.fonts.lock() {
-            for font in old_claims {
-                fonts.release(&font);
-            }
+            release_layout_claims(&mut font_cache, layout_claims);
         }
     }
 
@@ -523,11 +535,9 @@ impl RichTextLayoutCache {
     /// Releases the fonts that have been claimed by this layout
     ///
     fn release_fonts(&mut self) {
-        if !self.claimed_fonts.is_empty() {
-            if let Ok(mut fonts) = self.fonts.lock() {
-                for font in self.claimed_fonts.drain(..) {
-                    fonts.release(&font);
-                }
+        if !self.font_claims.is_empty() {
+            if let Ok(mut font_cache) = self.fonts.lock() {
+                self.font_claims.release_all(&mut font_cache);
             }
         }
     }

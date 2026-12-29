@@ -1,4 +1,5 @@
 mod font_cache;
+mod font_claims;
 mod layout_cache;
 mod layout_engine;
 mod layout_lines;

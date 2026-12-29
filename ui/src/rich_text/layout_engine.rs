@@ -9,7 +9,6 @@ use crate::messages::RichText;
 use flo_draw::canvas::*;
 use flo_rope::Rope;
 
-use std::collections::{HashSet};
 use std::sync::*;
 
 /// The maximum number of rope cells to copy and tokenize in one chunk of an attribute range.
@@ -20,36 +19,12 @@ use std::sync::*;
 const MAX_TEXT_RANGE_CELLS: usize = 4096;
 
 ///
-/// Claims the fonts that are used by a set of laid out lines
-///
-/// Each font is claimed once (the same font may be used by several runs).
-///
-pub(super) fn claim_fonts_for_lines(fonts: &Arc<Mutex<RichTextFontCache>>, lines: &[RichTextLayoutLine]) -> Vec<LoadedFont> {
-    let mut claimed: Vec<LoadedFont>     = vec![];
-    let mut claimed_ids: HashSet<FontId> = HashSet::new();
-
-    let Ok(mut fonts) = fonts.lock() else {
-        return claimed;
-    };
-
-    for line in lines {
-        for run in &line.runs {
-            if claimed_ids.insert(run.font) {
-                if let Some(font) = fonts.claim(run.font) {
-                    claimed.push(font);
-                }
-            }
-        }
-    }
-
-    claimed
-}
-
-///
 /// Lays out the text in a rope starting at the given position
 ///
 /// Completed lines are pushed onto `lines`, and the line that is currently being built is updated in `line`.
-/// The fonts that are used are claimed and added to `claimed_fonts`.
+/// The fonts that are used are claimed and added to `claimed_fonts` (once each, however many times they're used), so
+/// that they stay loaded until the caller has counted the new lines in its `FontClaims`. The caller should then
+/// release them with `release_layout_claims()`.
 ///
 /// This is used both for laying out a whole rope (starting at position 0) and for re-laying out the part of a
 /// rope that is affected by a `RopeAction` (starting at the first affected line).
@@ -99,13 +74,25 @@ pub(super) fn layout_range(
             }
         }
 
-        // Claim the font for this range of text
-        let Some(font) = fonts.lock().ok().and_then(|mut fonts| fonts.font(&attr.font)) else {
+        // Claim the font for this range of text (keeping one claim for each font: heavily formatted text can switch
+        // between the same few fonts many times)
+        let font = fonts.lock().ok().and_then(|mut fonts| {
+            let font = fonts.font(&attr.font)?;
+
+            if claimed_fonts.iter().any(|claimed| claimed.id() == font.id()) {
+                fonts.release(&font);
+            } else {
+                claimed_fonts.push(font.clone());
+            }
+
+            Some(font)
+        });
+
+        let Some(font) = font else {
             // If we can't load any font at all, skip this range
             pos = attribute_end;
             continue;
         };
-        claimed_fonts.push(font.clone());
 
         // Process a large attribute extent in chunks. In particular, this lets suffix re-use stop an edit after
         // only a small part of a uniformly formatted document has been copied and tokenized. Keep the extent and

@@ -226,6 +226,14 @@ impl RichTextFontCache {
     }
 
     ///
+    /// The number of claims on the font with the given ID (0 if it isn't loaded)
+    ///
+    #[cfg(test)]
+    pub(super) fn claim_count(&self, id: FontId) -> usize {
+        self.refcounts.get(&id).copied().unwrap_or(0)
+    }
+
+    ///
     /// Takes the drawing actions that are required to load the fonts in this cache into the renderer
     ///
     /// These actions must be performed before rendering any text that relies on this cache. The actions are
