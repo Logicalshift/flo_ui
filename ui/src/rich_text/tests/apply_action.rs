@@ -1,6 +1,5 @@
 use super::helpers::*;
 
-use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeAction, RopeMut};
 
 #[test]
@@ -248,7 +247,7 @@ fn test_apply_action_reuses_unchanged_suffix() {
 
     // Put a sentinel glyph id on the last line: if the suffix is re-used this survives, but if the line is
     // re-laid out it gets the real glyph ids back
-    let sentinel = GlyphId(0x1234_5678);
+    let sentinel = 0xbeef_u16;
     cache.lines[2].runs[0].glyphs[0].id = sentinel;
 
     // Change the first line (same length, so the following lines don't move)
@@ -288,7 +287,7 @@ fn test_apply_action_reuses_suffix_beyond_the_text_chunk_size() {
 
     // A sentinel on the last line shows that the edit stops at the first re-usable line rather than laying out
     // the uniformly formatted suffix
-    let sentinel = GlyphId(0x1234_5678);
+    let sentinel = 0xbeef_u16;
     cache.lines.last_mut().unwrap().runs[0].glyphs[0].id = sentinel;
 
     let action = RopeAction::Replace(0..3, b"XXX".to_vec());
@@ -314,7 +313,7 @@ fn test_apply_action_reuses_suffix_when_length_changes() {
     assert_eq!(cache.lines.len(), 3);
 
     // Put a sentinel glyph id on the last line (so we can tell whether it was reused)
-    let sentinel            = GlyphId(0x1234_5678);
+    let sentinel            = 0xbeef_u16;
     let last_range_before   = cache.lines[2].range.clone();
     cache.lines[2].runs[0].glyphs[0].id = sentinel;
 
@@ -537,7 +536,7 @@ fn test_apply_action_batch_reuses_unchanged_suffix() {
     assert_eq!(cache.lines.len(), 3);
 
     // Put a sentinel glyph id on the last line so we can tell whether it was regenerated
-    let sentinel            = GlyphId(0x0bad_f00d);
+    let sentinel            = 0xf00d_u16;
     let last_range_before   = cache.lines[2].range.clone();
     cache.lines[2].runs[0].glyphs[0].id = sentinel;
 

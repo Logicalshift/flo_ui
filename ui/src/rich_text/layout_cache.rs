@@ -506,10 +506,10 @@ impl RichTextLayoutCache {
             for run in &line.runs {
                 drawing.push(Draw::FillColor(run.color));
                 drawing.push(Draw::Font(run.font, FontOp::DrawGlyphs(
-                    run.glyphs.iter().map(|glyph| GlyphPosition {
-                        id:         glyph.id,
-                        location:   (glyph.location.0 + origin.0, glyph.location.1 + baseline),
-                        em_size:    glyph.em_size,
+                    run.glyphs.iter().enumerate().map(|(glyph_idx, glyph)| GlyphPosition {
+                        id:         GlyphId(glyph.id as u32),
+                        location:   (glyph.x + origin.0, run.y_offset(glyph_idx) + baseline),
+                        em_size:    self.em_size,
                     }).collect()
                 )));
             }

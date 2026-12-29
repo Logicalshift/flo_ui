@@ -79,11 +79,11 @@ pub(super) fn glyph_origin_bounds(cache: &RichTextLayoutCache) -> (f32, f32, f32
         let baseline = top + line.baseline;
 
         for run in &line.runs {
-            for glyph in &run.glyphs {
-                min_x = min_x.min(glyph.location.0);
-                max_x = max_x.max(glyph.location.0);
-                min_y = min_y.min(glyph.location.1 + baseline);
-                max_y = max_y.max(glyph.location.1 + baseline);
+            for (glyph_idx, glyph) in run.glyphs.iter().enumerate() {
+                min_x = min_x.min(glyph.x);
+                max_x = max_x.max(glyph.x);
+                min_y = min_y.min(run.y_offset(glyph_idx) + baseline);
+                max_y = max_y.max(run.y_offset(glyph_idx) + baseline);
             }
         }
     }

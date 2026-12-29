@@ -215,7 +215,7 @@ fn layout_text_run(
 
             TextTokenKind::Space | TextTokenKind::Word => {
                 // Lay out the token so that we can measure it and generate its glyphs
-                let (mut glyphs, width) = layout_token(font, token_text, em_size);
+                let (glyphs, width) = layout_token(font, token_text, em_size);
 
                 // Wrap to a new line if the token doesn't fit on the current one
                 if line.has_content && line.x_pos + width > max_width {
@@ -230,7 +230,7 @@ fn layout_text_run(
                 }
 
                 // Add the glyphs to the line
-                line.add_glyphs(&mut glyphs, font, color, alignment, cell_range, em_size);
+                line.add_glyphs(&glyphs, font, color, alignment, cell_range, em_size);
                 line.x_pos += width;
             },
         }

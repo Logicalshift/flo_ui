@@ -114,8 +114,8 @@ fn test_lines_store_positions_relative_to_previous_line() {
     // position or baseline (which means repositioning a line doesn't require rewriting its glyphs)
     for line in &cache.lines {
         for run in &line.runs {
-            for glyph in &run.glyphs {
-                assert!(glyph.location.1.abs() < 0.01, "glyph y position {} is not relative to the baseline", glyph.location.1);
+            for glyph_idx in 0..run.glyphs.len() {
+                assert!(run.y_offset(glyph_idx).abs() < 0.01, "glyph y position {} is not relative to the baseline", run.y_offset(glyph_idx));
             }
         }
     }
