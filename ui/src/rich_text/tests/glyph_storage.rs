@@ -1,10 +1,12 @@
 use super::helpers::*;
 
 use crate::rich_text::*;
-use crate::rich_text::layout_lines::{LineLayoutState, RunGlyph};
+use crate::rich_text::layout_lines::{LineLayoutState, RichTextLayoutLine, RichTextLayoutRun, RunGlyph};
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};
+
+use std::sync::*;
 
 ///
 /// Loads the Lato font from a new font cache
@@ -37,8 +39,46 @@ fn drawn_glyphs(drawing: &[Draw]) -> Vec<GlyphPosition> {
 }
 
 #[test]
-fn test_run_glyphs_are_compact() {
+fn test_layout_storage_is_compact() {
     assert_eq!(std::mem::size_of::<RunGlyph>(), 8);
+    assert_eq!(std::mem::size_of::<RichTextLayoutRun>(), 48);
+    assert_eq!(std::mem::size_of::<RichTextLayoutLine>(), 56);
+}
+
+#[test]
+fn test_run_colour_is_shared_with_the_rope() {
+    let mut cache = test_layout_cache();
+
+    let attribute = lato_attribute((0.2, 0.4, 0.6, 1.0));
+    let mut rope  = test_rope("Hello");
+    rope.set_attributes(0..rope.len(), attribute.clone());
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // The run refers to the colour in the attribute rather than storing its own copy
+    assert!(Arc::ptr_eq(&cache.lines[0].runs[0].color, &attribute.color));
+}
+
+#[test]
+fn test_equal_colours_from_different_attributes_share_a_run() {
+    let mut cache = test_layout_cache();
+
+    // Two attributes with the same font and colour (separately allocated) that differ in another way, so the rope
+    // keeps them apart (a line's alignment comes from its start, so the second one doesn't change the layout)
+    let first      = lato_attribute((0.2, 0.4, 0.6, 1.0));
+    let mut second = lato_attribute((0.2, 0.4, 0.6, 1.0));
+    let mut layout = crate::messages::LineLayout::default();
+    layout.text_alignment = TextAlignment::Right;
+    second.line_layout    = Arc::new(layout);
+
+    let mut rope = test_rope("Hello world");
+    rope.set_attributes(0..6, first);
+    rope.set_attributes(6..11, second);
+    assert_eq!(rope.read_attributes(0).1, 0..6, "the rope should keep the two attributes apart");
+
+    cache.layout(&rope, 1000.0, 18.0);
+
+    assert_eq!(cache.lines[0].runs.len(), 1);
+    assert_eq!(cache.lines[0].runs[0].range, 0..11);
 }
 
 #[test]
@@ -81,32 +121,32 @@ fn test_runs_without_vertical_offsets_dont_store_them() {
 #[test]
 fn test_vertical_offsets_are_kept_when_runs_merge() {
     let font     = lato_font();
-    let color    = Color::Rgba(0.0, 0.0, 0.0, 1.0);
+    let color    = Arc::new(Color::Rgba(0.0, 0.0, 0.0, 1.0));
     let mut line = LineLayoutState::new(0.0);
 
     let glyph = |id: u32, x: f32, y: f32| GlyphPosition { id: GlyphId(id), location: (x, y), em_size: 18.0 };
 
     // The first token is on the baseline, the second has a glyph that the shaper moved upwards, and the third is on
     // the baseline again: they share a font and colour, so they all end up in the same run
-    line.add_glyphs(&[glyph(1, 0.0, 0.0), glyph(2, 5.0, 0.0)], &font, color, TextAlignment::Left, 0..2, 18.0);
+    line.add_glyphs(&[glyph(1, 0.0, 0.0), glyph(2, 5.0, 0.0)], &font, &color, TextAlignment::Left, 0..2, 18.0);
     line.x_pos += 10.0;
-    line.add_glyphs(&[glyph(3, 0.0, 0.0), glyph(4, 2.0, 4.5)], &font, color, TextAlignment::Left, 2..4, 18.0);
+    line.add_glyphs(&[glyph(3, 0.0, 0.0), glyph(4, 2.0, 4.5)], &font, &color, TextAlignment::Left, 2..4, 18.0);
     line.x_pos += 10.0;
-    line.add_glyphs(&[glyph(5, 0.0, 0.0)], &font, color, TextAlignment::Left, 4..5, 18.0);
+    line.add_glyphs(&[glyph(5, 0.0, 0.0)], &font, &color, TextAlignment::Left, 4..5, 18.0);
 
     let line = line.finish(1000.0, 18.0);
 
     assert_eq!(line.runs.len(), 1);
     let run = &line.runs[0];
 
-    assert_eq!(run.glyphs, vec![
+    assert_eq!(&run.glyphs[..], &[
         RunGlyph { x: 0.0,  id: 1 },
         RunGlyph { x: 5.0,  id: 2 },
         RunGlyph { x: 10.0, id: 3 },
         RunGlyph { x: 12.0, id: 4 },
         RunGlyph { x: 20.0, id: 5 },
-    ]);
-    assert_eq!(run.y_offsets.as_deref(), Some(&[0.0, 0.0, 0.0, 4.5, 0.0][..]));
+    ][..]);
+    assert_eq!(run.y_offsets.as_deref().map(Vec::as_slice), Some(&[0.0, 0.0, 0.0, 4.5, 0.0][..]));
 }
 
 #[test]
@@ -118,7 +158,7 @@ fn test_vertical_offsets_are_drawn() {
     cache.layout(&rope, 1000.0, 18.0);
 
     // Move the second glyph up, as the shaper might for a positioned mark
-    cache.lines[0].runs[0].y_offsets = Some(vec![0.0, 3.0].into_boxed_slice());
+    cache.lines[0].runs[0].y_offsets = Some(Box::new(vec![0.0, 3.0]));
 
     let mut drawing = vec![];
     cache.draw(&mut drawing, (0.0, 0.0), None);

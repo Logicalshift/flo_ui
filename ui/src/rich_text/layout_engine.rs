@@ -144,7 +144,7 @@ pub(super) fn layout_range(
             // Lay out the text, wrapping it into lines as necessary (stopping if the rest of the old layout can be
             // re-used from this point)
             let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
-            if let Some(reuse_index) = layout_text_run(line, lines, &font, *attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width, reuse_ref) {
+            if let Some(reuse_index) = layout_text_run(line, lines, &font, &attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width, reuse_ref) {
                 return Some(reuse_index);
             }
 
@@ -181,7 +181,7 @@ fn layout_text_run(
     line:           &mut LineLayoutState,
     lines:          &mut Vec<RichTextLayoutLine>,
     font:           &LoadedFont,
-    color:          Color,
+    color:          &Arc<Color>,
     alignment:      TextAlignment,
     text:           &str,
     cell_offset:    usize,

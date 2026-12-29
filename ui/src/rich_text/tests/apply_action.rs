@@ -660,7 +660,7 @@ fn test_runs_store_ranges_relative_to_their_line() {
 
     // The absolute range of the run is recovered from the line's position
     let run = &cache.lines[1].runs[0];
-    assert_eq!((cache.lines[1].range.start + run.range.start)..(cache.lines[1].range.start + run.range.end), 4..7);
+    assert_eq!((cache.lines[1].range.start + run.range.start as usize)..(cache.lines[1].range.start + run.range.end as usize), 4..7);
 }
 
 #[test]

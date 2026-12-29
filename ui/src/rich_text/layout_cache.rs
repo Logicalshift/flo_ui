@@ -504,7 +504,7 @@ impl RichTextLayoutCache {
             let baseline = origin.1 + line_top + line.baseline;
 
             for run in &line.runs {
-                drawing.push(Draw::FillColor(run.color));
+                drawing.push(Draw::FillColor(*run.color));
                 drawing.push(Draw::Font(run.font, FontOp::DrawGlyphs(
                     run.glyphs.iter().enumerate().map(|(glyph_idx, glyph)| GlyphPosition {
                         id:         GlyphId(glyph.id as u32),
