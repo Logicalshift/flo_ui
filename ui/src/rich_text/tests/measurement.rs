@@ -16,7 +16,7 @@ fn assert_near(actual: f32, expected: f32) {
 }
 
 fn measure(cache: &RichTextLayoutCache, range: Range<usize>) -> Vec<RichTextMeasurement> {
-    cache.measure(range, (10.0, 100.0)).collect()
+    cache.measure(range, UiPoint(10.0, 100.0)).collect()
 }
 
 fn lato_face() -> std::sync::Arc<CanvasFontFace> {
@@ -197,7 +197,7 @@ fn test_measure_empty_rope_and_trailing_newline() {
     assert_eq!(caret[0].bounds().origin(), UiPoint(10.0, 82.0));
     assert_eq!(caret[0].bounds().size().0, 0.0);
     assert_eq!(caret[0].bounds().size().1, 18.0);
-    assert!(empty.measure(0..1, (10.0, 100.0)).next().is_none());
+    assert!(empty.measure(0..1, UiPoint(10.0, 100.0)).next().is_none());
 
     let mut cache = test_layout_cache();
     let mut rope = test_rope("Hello\n");
@@ -243,8 +243,8 @@ fn test_measure_clamps_ranges_and_utf8_boundaries() {
         after[0].bounds().origin().0 as f32,
     );
 
-    assert!(cache.measure(20..30, (10.0, 100.0)).next().is_none());
-    assert!(cache.measure(2..1, (10.0, 100.0)).next().is_none());
+    assert!(cache.measure(20..30, UiPoint(10.0, 100.0)).next().is_none());
+    assert!(cache.measure(2..1, UiPoint(10.0, 100.0)).next().is_none());
     let clamped_caret = measure(&cache, 20..20);
     assert_eq!(clamped_caret.len(), 1);
     assert_near(

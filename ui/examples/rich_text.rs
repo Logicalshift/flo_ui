@@ -85,8 +85,8 @@ fn main() {
                 // the region's origin is its bottom edge (eg, UiPoint(0.0, -scroll_offset - viewport_height) with
                 // the height of the viewport).
                 let mut drawing = vec![];
-                heading_layout.draw(&mut drawing, (100.0, 920.0), Some(UiRect::new(UiPoint(0.0, -40.0), UiSize(1000.0, 40.0))));
-                body_layout.draw(&mut drawing, (100.0, 850.0), Some(UiRect::new(UiPoint(0.0, -200.0), UiSize(1000.0, 200.0))));
+                heading_layout.draw(&mut drawing, UiPoint(100.0, 920.0), Some(UiRect::new(UiPoint(0.0, -40.0), UiSize(1000.0, 40.0))));
+                body_layout.draw(&mut drawing, UiPoint(100.0, 850.0), Some(UiRect::new(UiPoint(0.0, -200.0), UiSize(1000.0, 200.0))));
                 gc.draw_list(drawing);
             }.boxed()).await;
         }, 1);

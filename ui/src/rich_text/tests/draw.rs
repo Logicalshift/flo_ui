@@ -44,12 +44,12 @@ fn test_draw_region_culls_using_actual_line_bounds() {
     );
 
     let mut all = vec![];
-    cache.draw(&mut all, (0.0, 0.0), None);
+    cache.draw(&mut all, UiPoint(0.0, 0.0), None);
     let all_runs = glyph_runs(&all);
     assert_eq!(all_runs.len(), 5);
 
     let mut clipped = vec![];
-    cache.draw(&mut clipped, (0.0, 0.0), Some(region));
+    cache.draw(&mut clipped, UiPoint(0.0, 0.0), Some(region));
     let clipped_runs = glyph_runs(&clipped);
 
     // The target line overlaps the region and must be present. The first line is far above the region (much
@@ -78,12 +78,12 @@ fn test_draw_region_preserves_positions_when_start_line_is_not_zero() {
     );
 
     let mut all = vec![];
-    cache.draw(&mut all, (0.0, 0.0), None);
+    cache.draw(&mut all, UiPoint(0.0, 0.0), None);
     let all_runs = glyph_runs(&all);
     assert_eq!(all_runs.len(), 5);
 
     let mut clipped = vec![];
-    cache.draw(&mut clipped, (0.0, 0.0), Some(region));
+    cache.draw(&mut clipped, UiPoint(0.0, 0.0), Some(region));
     let clipped_runs = glyph_runs(&clipped);
 
     // Clipping may include neighbouring lines, but it must not change any glyph's position. In particular, the

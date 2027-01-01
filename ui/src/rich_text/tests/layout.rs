@@ -34,7 +34,7 @@ fn test_basic_layout() {
     // Drawing should produce the namespace, the fill colour and the glyphs, but not the font setup
     // (which is retrieved separately). It's wrapped in PushState/PopState so the namespace is restored afterwards.
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), None);
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), None);
 
     assert!(matches!(drawing[0], Draw::PushState));
     assert!(matches!(drawing[1], Draw::Namespace(_)));
@@ -135,7 +135,7 @@ fn test_multiple_attributes() {
 
     // Drawing should produce a fill colour for each run
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), None);
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), None);
 
     let fill_colors = drawing.iter()
         .filter_map(|draw| match draw { Draw::FillColor(color) => Some(*color), _ => None })
@@ -288,10 +288,10 @@ fn test_empty_rope() {
     cache.layout(&rope, 1000.0, 18.0);
 
     assert_eq!(cache.lines.len(), 0);
-    assert_eq!(cache.size(), (0.0, 0.0));
+    assert_eq!(cache.size(), UiSize(0.0, 0.0));
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), None);
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), None);
     assert!(drawing.is_empty());
 }
 
@@ -332,7 +332,7 @@ fn test_draw_region_culls_lines_outside_the_region() {
 
     // Drawing everything produces a glyph instruction for every line
     let mut all = vec![];
-    cache.draw(&mut all, (0.0, 0.0), None);
+    cache.draw(&mut all, UiPoint(0.0, 0.0), None);
     assert_eq!(glyph_draw_count(&all), 5);
 
     // The lines are laid out top to bottom, so line 0 is at the top and line 4 at the bottom
@@ -347,7 +347,7 @@ fn test_draw_region_culls_lines_outside_the_region() {
     let region      = UiRect::new(UiPoint(0.0, (tops[2] - line_height) as f64), UiSize(1000.0, line_height as f64));
 
     let mut middle = vec![];
-    cache.draw(&mut middle, (0.0, 0.0), Some(region));
+    cache.draw(&mut middle, UiPoint(0.0, 0.0), Some(region));
 
     // The middle line must be among those drawn, and the topmost and bottommost lines must not be (the region is
     // in the middle of the layout, so the clipping should have removed the lines at either end)
@@ -375,10 +375,10 @@ fn test_draw_region_below_the_last_line_draws_nothing() {
     // A region entirely below the bottom of the layout should not draw any of the lines. The bottom of the
     // layout is `-size().1` in layout coordinates, so a region whose top (origin + height, as UiRect's origin is
     // its bottom edge) is well below that is entirely outside.
-    let region = UiRect::new(UiPoint(0.0, -(cache.size().1 + 150.0) as f64), UiSize(1000.0, 50.0));
+    let region = UiRect::new(UiPoint(0.0, -(cache.size().1 + 150.0)), UiSize(1000.0, 50.0));
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), Some(region));
     assert_eq!(glyph_draw_count(&drawing), 0);
 }
 
@@ -394,7 +394,7 @@ fn test_draw_region_above_the_first_line_draws_nothing() {
     let region = UiRect::new(UiPoint(0.0, 10.0), UiSize(1000.0, 50.0));
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), Some(region));
     assert_eq!(glyph_draw_count(&drawing), 0);
 }
 
@@ -407,13 +407,13 @@ fn test_draw_region_matching_full_layout_draws_everything() {
     // A region that covers the whole layout should draw every line, matching an unclipped draw. The layout runs
     // from 0 (top) down to `-size().1` (bottom) in layout coordinates, so the region's origin (its bottom edge)
     // is `-size().1` and its height is `size().1`.
-    let region = UiRect::new(UiPoint(0.0, -cache.size().1 as f64), UiSize(1000.0, cache.size().1 as f64));
+    let region = UiRect::new(UiPoint(0.0, -cache.size().1), UiSize(1000.0, cache.size().1));
 
     let mut clipped = vec![];
-    cache.draw(&mut clipped, (0.0, 0.0), Some(region));
+    cache.draw(&mut clipped, UiPoint(0.0, 0.0), Some(region));
 
     let mut all = vec![];
-    cache.draw(&mut all, (0.0, 0.0), None);
+    cache.draw(&mut all, UiPoint(0.0, 0.0), None);
 
     assert_eq!(glyph_draw_count(&clipped), glyph_draw_count(&all));
     assert_eq!(glyph_draw_count(&clipped), 5);
@@ -437,7 +437,7 @@ fn test_draw_region_includes_line_that_reaches_into_it() {
     let region     = UiRect::new(UiPoint(0.0, (region_top - height) as f64), UiSize(1000.0, height as f64));
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), Some(region));
 
     // The first line's glyphs sit at its baseline, which must be among those drawn
     let first_baseline = cache.lines[0].baseline + tops[0];
@@ -462,7 +462,7 @@ fn test_draw_region_at_the_top_draws_the_first_lines() {
     let region = UiRect::new(UiPoint(0.0, -height as f64), UiSize(1000.0, height as f64));
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), Some(region));
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), Some(region));
 
     let first_baseline = cache.lines[0].baseline;
     let drawn_ys: Vec<f32> = drawing.iter()

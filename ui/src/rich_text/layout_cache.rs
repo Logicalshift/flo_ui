@@ -6,7 +6,7 @@ use super::measurement::*;
 use super::rope_cells::*;
 use super::suffix_reuse::*;
 
-use crate::messages::{RichText, RichTextAttribute, UiRect};
+use crate::messages::{RichText, RichTextAttribute, UiPoint, UiRect, UiSize};
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeAction, RopeMut};
@@ -80,7 +80,7 @@ impl RichTextLayoutCache {
     /// The size of the laid out text (width, height)
     ///
     #[inline]
-    pub fn size(&self) -> (f32, f32) { self.size }
+    pub fn size(&self) -> UiSize { UiSize(self.size.0 as f64, self.size.1 as f64) }
 
     ///
     /// Lays out the given rope, generating and storing the glyphs for it
@@ -233,7 +233,8 @@ impl RichTextLayoutCache {
     /// of the laid out text. Returned rectangles use the usual `UiRect` convention: their origin is the bottom-left
     /// corner and their height extends upwards. A caret is represented by a zero-width rectangle.
     ///
-    pub fn measure(&self, character_range: Range<usize>, origin: (f32, f32)) -> impl Iterator<Item=RichTextMeasurement> {
+    pub fn measure(&self, character_range: Range<usize>, origin: UiPoint) -> impl Iterator<Item=RichTextMeasurement> {
+        let origin = (origin.0 as f32, origin.1 as f32);
         measure(self, character_range, origin).into_iter()
     }
 
@@ -445,10 +446,12 @@ impl RichTextLayoutCache {
     /// applied before the text is rendered, and the ordering can matter when several sessions share the same font
     /// cache).
     ///
-    pub fn draw(&self, drawing: &mut Vec<Draw>, origin: (f32, f32), region: Option<UiRect>) {
+    pub fn draw(&self, drawing: &mut Vec<Draw>, origin: UiPoint, region: Option<UiRect>) {
         if self.lines.is_empty() {
             return;
         }
+
+        let origin = (origin.0 as f32, origin.1 as f32);
 
         let fonts = self.fonts.lock().unwrap();
 

@@ -1,5 +1,6 @@
 use super::helpers::*;
 
+use crate::messages::UiPoint;
 use crate::rich_text::*;
 use crate::rich_text::layout_lines::{LineLayoutState, RichTextLayoutLine, RichTextLayoutRun, RunGlyph};
 
@@ -89,7 +90,7 @@ fn test_drawn_glyphs_match_the_shaper() {
     cache.layout(&rope, 1000.0, 18.0);
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (10.0, 20.0), None);
+    cache.draw(&mut drawing, UiPoint(10.0, 20.0), None);
 
     let drawn    = drawn_glyphs(&drawing);
     let expected = shape("Hello", 18.0);
@@ -160,7 +161,7 @@ fn test_vertical_offsets_are_drawn() {
     cache.lines[0].runs[0].y_offsets = Some(Box::new(vec![0.0, 3.0]));
 
     let mut drawing = vec![];
-    cache.draw(&mut drawing, (0.0, 0.0), None);
+    cache.draw(&mut drawing, UiPoint(0.0, 0.0), None);
 
     let drawn = drawn_glyphs(&drawing);
     assert_eq!(drawn.len(), 2);

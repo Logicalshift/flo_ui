@@ -1,5 +1,7 @@
 use super::helpers::*;
 
+use crate::messages::UiSize;
+
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeAction, RopeMut};
 
@@ -16,8 +18,9 @@ fn test_size_covers_rendered_glyphs_left_aligned() {
     let mut cache = test_layout_cache();
     cache.layout(&rope, 1000.0, 18.0);
 
-    let (min_x, max_x, min_y, max_y) = glyph_origin_bounds(&cache);
-    let (width, height) = cache.size();
+    let (min_x, max_x, min_y, max_y)    = glyph_origin_bounds(&cache);
+    let UiSize(width, height)           = cache.size();
+    let (width, height)                 = (width as f32, height as f32);
 
     assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
     assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
@@ -38,7 +41,8 @@ fn test_size_covers_rendered_glyphs_right_aligned() {
     cache.layout(&rope, 1000.0, 18.0);
 
     let (min_x, max_x, _, _) = glyph_origin_bounds(&cache);
-    let (width, _)           = cache.size();
+    let UiSize(width, _)     = cache.size();
+    let width                = width as f32;
 
     // The glyphs are shifted towards the right edge of the layout, so they should still be covered by
     // the reported size (the bug is that the reported width is only the measured text width).
@@ -58,7 +62,8 @@ fn test_size_covers_rendered_glyphs_center_aligned() {
     cache.layout(&rope, 1000.0, 18.0);
 
     let (min_x, max_x, _, _) = glyph_origin_bounds(&cache);
-    let (width, _)           = cache.size();
+    let UiSize(width, _)     = cache.size();
+    let width                = width as f32;
 
     assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
     assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
