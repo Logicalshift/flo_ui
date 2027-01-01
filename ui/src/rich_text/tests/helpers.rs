@@ -99,10 +99,18 @@ pub(super) fn absolute_baselines(cache: &RichTextLayoutCache) -> Vec<f32> {
         .collect()
 }
 
+/// The bounds of the glyph origins in a laid out cache
+pub(super) struct GlyphOriginBounds {
+    pub(super) min_x: f32,
+    pub(super) max_x: f32,
+    pub(super) min_y: f32,
+    pub(super) max_y: f32,
+}
+
 ///
-/// The bounds of the glyph origins in a laid out cache: (min_x, max_x, min_y, max_y)
+/// Computes the bounds of the glyph origins in a laid out cache
 ///
-pub(super) fn glyph_origin_bounds(cache: &RichTextLayoutCache) -> (f32, f32, f32, f32) {
+pub(super) fn glyph_origin_bounds(cache: &RichTextLayoutCache) -> GlyphOriginBounds {
     let mut min_x = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
     let mut min_y = f32::INFINITY;
@@ -123,7 +131,7 @@ pub(super) fn glyph_origin_bounds(cache: &RichTextLayoutCache) -> (f32, f32, f32
         }
     }
 
-    (min_x, max_x, min_y, max_y)
+    GlyphOriginBounds { min_x, max_x, min_y, max_y }
 }
 
 ///

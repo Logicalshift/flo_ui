@@ -784,13 +784,13 @@ fn measure_line(
     if query.caret && query.start >= line_range.end {
         // The aligned right edge is already cached. Only the vertical metrics need to be looked up for an end-of-line
         // caret (including a caret in whitespace dropped by wrapping).
-        let x = line.content_width;
-        let (ascent, descent) = metrics_at(cache, fonts, query.start, &line_range, em_size);
+        let x       = line.content_width;
+        let metrics = metrics_at(cache, fonts, query.start, &line_range, em_size);
         let measurement = PendingMeasurement {
             start_x:    x,
             end_x:      x,
-            ascent:     ascent,
-            descent:    descent,
+            ascent:     metrics.ascender,
+            descent:    metrics.descender,
         };
 
         finish_line_measurements(line, vec![measurement], true, origin, result);
@@ -842,7 +842,7 @@ fn measure_line(
             continue;
         };
 
-        let (ascent, descent, _) = text_metrics(&font, attr, em_size);
+        let metrics = text_metrics(&font, attr, em_size);
 
         let cells = cache
             .rope
@@ -864,8 +864,8 @@ fn measure_line(
                         pending.push(PendingMeasurement {
                             start_x:    pen_x,
                             end_x:      pen_x,
-                            ascent:     ascent,
-                            descent:    descent,
+                            ascent:     metrics.ascender,
+                            descent:    metrics.descender,
                         });
 
                         if query.caret {
@@ -894,8 +894,8 @@ fn measure_line(
                             pending.push(PendingMeasurement {
                                 start_x:    x,
                                 end_x:      x,
-                                ascent:     ascent,
-                                descent:    descent,
+                                ascent:     metrics.ascender,
+                                descent:    metrics.descender,
                             });
                             break;
                         }
@@ -922,8 +922,8 @@ fn measure_line(
                             pending.push(PendingMeasurement {
                                 start_x: start_x,
                                 end_x: end_x,
-                                ascent: ascent,
-                                descent: descent,
+                                ascent: metrics.ascender,
+                                descent: metrics.descender,
                             });
                         }
                     }
@@ -948,13 +948,13 @@ fn measure_line(
         } else {
             previous_x
         };
-        let (ascent, descent) = metrics_at(cache, fonts, query.start, &line_range, em_size);
+        let metrics = metrics_at(cache, fonts, query.start, &line_range, em_size);
 
         pending.push(PendingMeasurement {
             start_x:    x,
             end_x:      x,
-            ascent:     ascent,
-            descent:    descent,
+            ascent:     metrics.ascender,
+            descent:    metrics.descender,
         });
     }
 
@@ -1045,7 +1045,7 @@ fn metrics_at(
     pos:        usize,
     line_range: &Range<usize>,
     em_size:    f32,
-) -> (f32, f32) {
+) -> TextMetrics {
     let attr_pos = if pos < line_range.end {
         pos
     } else {
@@ -1056,19 +1056,21 @@ fn metrics_at(
         let (attr, _) = cache.rope.read_attributes(attr_pos);
 
         if let Some(font) = fonts.font(&attr.font) {
-            let (ascent, descent, _) = text_metrics(&font, &attr, em_size);
+            let metrics = text_metrics(&font, &attr, em_size);
             fonts.release(&font);
-            return (ascent, descent);
+            return metrics;
         }
 
-        // An explicit override still provides useful metrics when the font itself is unavailable.
-        return (
-            attr.padding.ascender.unwrap_or(em_size * 0.8),
-            attr.padding.descender.unwrap_or(em_size * -0.2),
-        );
+        // Explicit overrides still provide useful metrics when the font itself is unavailable.
+        let fallback = TextMetrics::fallback(em_size);
+        return TextMetrics {
+            ascender:   attr.padding.ascender.unwrap_or(fallback.ascender),
+            descender:  attr.padding.descender.unwrap_or(fallback.descender),
+            line_gap:   fallback.line_gap,
+        };
     }
 
-    (em_size * 0.8, em_size * -0.2)
+    TextMetrics::fallback(em_size)
 }
 
 ///

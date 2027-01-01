@@ -9,21 +9,53 @@ use std::ops::{Range};
 use std::sync::*;
 
 ///
+/// The vertical metrics for a run of text
+///
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TextMetrics {
+    /// The distance from the baseline to the ascender
+    pub(super) ascender: f32,
+
+    /// The distance from the baseline to the descender (normally negative)
+    pub(super) descender: f32,
+
+    /// The additional spacing between lines
+    pub(super) line_gap: f32,
+}
+
+impl TextMetrics {
+    ///
+    /// Metrics used when a font doesn't provide its own
+    ///
+    pub(super) fn fallback(em_size: f32) -> Self {
+        Self {
+            ascender:   em_size * 0.8,
+            descender:  em_size * -0.2,
+            line_gap:   0.0,
+        }
+    }
+}
+
+///
 /// Returns the vertical metrics for text with the given attributes
 ///
 /// The ascender and descender can be overridden independently of the font's metrics. Padding is not included here:
 /// it contributes to the line box, rather than changing the metrics of the text itself.
 ///
-pub(super) fn text_metrics(font: &LoadedFont, attr: &RichTextAttribute, em_size: f32) -> (f32, f32, f32) {
-    let (ascent, descent, line_gap) = font.face().font_metrics(em_size)
-        .map(|metrics| (metrics.ascender, metrics.descender, metrics.line_gap))
-        .unwrap_or((em_size * 0.8, em_size * -0.2, 0.0));
+pub(super) fn text_metrics(font: &LoadedFont, attr: &RichTextAttribute, em_size: f32) -> TextMetrics {
+    let metrics = font.face().font_metrics(em_size)
+        .map(|metrics| TextMetrics {
+            ascender:   metrics.ascender,
+            descender:  metrics.descender,
+            line_gap:   metrics.line_gap,
+        })
+        .unwrap_or_else(|| TextMetrics::fallback(em_size));
 
-    (
-        attr.padding.ascender.unwrap_or(ascent),
-        attr.padding.descender.unwrap_or(descent),
-        line_gap,
-    )
+    TextMetrics {
+        ascender:   attr.padding.ascender.unwrap_or(metrics.ascender),
+        descender:  attr.padding.descender.unwrap_or(metrics.descender),
+        line_gap:   metrics.line_gap,
+    }
 }
 
 ///
@@ -306,11 +338,11 @@ impl LineLayoutState {
         // Determine the metrics for this run. Padding belongs to the line box, so it is combined with each run's
         // metrics before finding the extents of the line as a whole (rather than applied to the final line extents,
         // which would give the wrong result when adjacent runs have different fonts and padding).
-        let (text_ascent, text_descent, line_gap) = text_metrics(font, attr, em_size);
+        let metrics             = text_metrics(font, attr, em_size);
         let padding             = &attr.padding;
         let first_line_padding  = if self.paragraph_start { padding.first_line } else { 0.0 };
-        let ascent              = text_ascent + padding.top + first_line_padding;
-        let descent             = text_descent - padding.bottom;
+        let ascent              = metrics.ascender + padding.top + first_line_padding;
+        let descent             = metrics.descender - padding.bottom;
         let end_descent         = descent - padding.last_line;
 
         if !self.has_content {
@@ -318,14 +350,14 @@ impl LineLayoutState {
             self.ascent                 = ascent;
             self.descent                = descent;
             self.paragraph_end_descent  = end_descent;
-            self.line_gap               = line_gap;
+            self.line_gap               = metrics.line_gap;
             self.alignment              = alignment;
         } else {
             // Use the tallest ascent and the deepest descent on the line for its metrics
             self.ascent                 = self.ascent.max(ascent);
             self.descent                = self.descent.min(descent);
             self.paragraph_end_descent  = self.paragraph_end_descent.min(end_descent);
-            self.line_gap               = self.line_gap.max(line_gap);
+            self.line_gap               = self.line_gap.max(metrics.line_gap);
         }
 
         // The baseline is stored relative to the top of the line, so it moves down whenever a taller font or

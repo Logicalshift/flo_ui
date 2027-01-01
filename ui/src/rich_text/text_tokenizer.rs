@@ -1,5 +1,5 @@
 use super::font_cache::LoadedFont;
-use super::shaped_token_cache::ShapedToken;
+use super::shaped_token_cache::{ShapedToken, TokenShape};
 
 use flo_draw::canvas::*;
 use flo_ui_messages::rich_text::{RichTextAttribute, WordWrapping};
@@ -114,7 +114,7 @@ pub(super) fn layout_token_for_attribute(
 ///
 /// (`layout_token()` should be used instead so that the result is cached)
 ///
-fn shape_token(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<GlyphPosition>, f32) {
+fn shape_token(font: &LoadedFont, text: &str, em_size: f32) -> TokenShape {
     let mut layout = CanvasFontLineLayout::with_font_face(font.face(), em_size);
     layout.add_text(text);
 
@@ -125,7 +125,7 @@ fn shape_token(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<GlyphPositio
     // Generate the glyphs for the text
     let glyphs    = layout.to_glyphs();
 
-    (glyphs, width)
+    TokenShape { glyphs, width }
 }
 
 #[cfg(test)]

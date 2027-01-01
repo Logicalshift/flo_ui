@@ -17,14 +17,14 @@ fn test_size_covers_rendered_glyphs_left_aligned() {
     let mut cache = test_layout_cache();
     cache.layout(&rope, 1000.0, 18.0);
 
-    let (min_x, max_x, min_y, max_y)    = glyph_origin_bounds(&cache);
-    let UiSize(width, height)           = cache.size();
-    let (width, height)                 = (width as f32, height as f32);
+    let bounds                  = glyph_origin_bounds(&cache);
+    let UiSize(width, height)   = cache.size();
+    let (width, height)         = (width as f32, height as f32);
 
-    assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
-    assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
-    assert!(min_y >= -height - 0.01, "glyph drawn below the layout (min_y = {}, size = {:?})", min_y, cache.size());
-    assert!(max_y <= 0.01, "glyph drawn above the layout (max_y = {}, size = {:?})", max_y, cache.size());
+    assert!(bounds.min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", bounds.min_x, cache.size());
+    assert!(bounds.max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", bounds.max_x, cache.size());
+    assert!(bounds.min_y >= -height - 0.01, "glyph drawn below the layout (min_y = {}, size = {:?})", bounds.min_y, cache.size());
+    assert!(bounds.max_y <= 0.01, "glyph drawn above the layout (max_y = {}, size = {:?})", bounds.max_y, cache.size());
 }
 
 ///
@@ -39,14 +39,14 @@ fn test_size_covers_rendered_glyphs_right_aligned() {
     let mut cache = test_layout_cache();
     cache.layout(&rope, 1000.0, 18.0);
 
-    let (min_x, max_x, _, _) = glyph_origin_bounds(&cache);
-    let UiSize(width, _)     = cache.size();
-    let width                = width as f32;
+    let bounds              = glyph_origin_bounds(&cache);
+    let UiSize(width, _)    = cache.size();
+    let width               = width as f32;
 
     // The glyphs are shifted towards the right edge of the layout, so they should still be covered by
     // the reported size (the bug is that the reported width is only the measured text width).
-    assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
-    assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
+    assert!(bounds.max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", bounds.max_x, cache.size());
+    assert!(bounds.min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", bounds.min_x, cache.size());
 }
 
 ///
@@ -60,12 +60,12 @@ fn test_size_covers_rendered_glyphs_center_aligned() {
     let mut cache = test_layout_cache();
     cache.layout(&rope, 1000.0, 18.0);
 
-    let (min_x, max_x, _, _) = glyph_origin_bounds(&cache);
-    let UiSize(width, _)     = cache.size();
-    let width                = width as f32;
+    let bounds              = glyph_origin_bounds(&cache);
+    let UiSize(width, _)    = cache.size();
+    let width               = width as f32;
 
-    assert!(max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", max_x, cache.size());
-    assert!(min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", min_x, cache.size());
+    assert!(bounds.max_x <= width + 0.01, "glyph drawn beyond the reported width (max_x = {}, size = {:?})", bounds.max_x, cache.size());
+    assert!(bounds.min_x >= -0.01, "glyph drawn left of the layout (min_x = {}, size = {:?})", bounds.min_x, cache.size());
 }
 
 ///

@@ -1,7 +1,7 @@
 use super::helpers::*;
 
 use crate::rich_text::*;
-use crate::rich_text::shaped_token_cache::ShapedToken;
+use crate::rich_text::shaped_token_cache::{ShapedToken, TokenShape};
 use crate::rich_text::text_tokenizer::layout_token;
 
 use flo_draw::canvas::*;
@@ -22,19 +22,19 @@ fn lato_font() -> LoadedFont {
 ///
 /// Shapes a token directly with flo_draw, bypassing the cache
 ///
-fn uncached_shape(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<GlyphPosition>, f32) {
+fn uncached_shape(font: &LoadedFont, text: &str, em_size: f32) -> TokenShape {
     let mut layout = CanvasFontLineLayout::with_font_face(font.face(), em_size);
     layout.add_text(text);
 
     let width = layout.measure().pos.0 as f32;
-    (layout.to_glyphs(), width)
+    TokenShape { glyphs: layout.to_glyphs(), width }
 }
 
-fn assert_same_shape(actual: &ShapedToken, expected: &(Vec<GlyphPosition>, f32), em_size: f32) {
-    assert_eq!(actual.width(), expected.1);
-    assert_eq!(actual.glyphs().len(), expected.0.len());
+fn assert_same_shape(actual: &ShapedToken, expected: &TokenShape, em_size: f32) {
+    assert_eq!(actual.width(), expected.width);
+    assert_eq!(actual.glyphs().len(), expected.glyphs.len());
 
-    for (index, (glyph, expected)) in actual.glyphs().iter().zip(expected.0.iter()).enumerate() {
+    for (index, (glyph, expected)) in actual.glyphs().iter().zip(expected.glyphs.iter()).enumerate() {
         assert_eq!(glyph.id as u32, expected.id.0);
         assert_eq!(glyph.x, expected.location.0);
         assert_eq!(actual.y_offset(index), expected.location.1);

@@ -16,6 +16,18 @@ use std::mem;
 use std::ops::{Range};
 use std::sync::*;
 
+/// The size of a laid out rope, kept as f32 to match the layout calculations
+struct LayoutSize {
+    width:  f32,
+    height: f32,
+}
+
+/// The line and rope position at which an incremental re-layout should start
+struct RelayoutStart {
+    line_idx: usize,
+    pos:      usize,
+}
+
 ///
 /// Provides cached layout for a rich text rope, allowing for changes and partial renderings to be made without
 /// needing to recalculate the entire layout every time, and also providing the drawing instructions for the
@@ -43,8 +55,8 @@ pub struct RichTextLayoutCache {
     /// run uses it any more, when the layout is replaced, or when the cache is dropped)
     pub(super) font_claims: FontClaims,
 
-    /// The size of the laid out text (width, height)
-    size: (f32, f32),
+    /// The size of the laid out text
+    size: LayoutSize,
 
     /// The maximum width that the text is wrapped at (used when re-laying out after a `RopeAction`)
     max_width: f32,
@@ -63,7 +75,7 @@ impl RichTextLayoutCache {
             rope:           RichText::new(),
             lines:          vec![],
             font_claims:    FontClaims::new(),
-            size:           (0.0, 0.0),
+            size:           LayoutSize { width: 0.0, height: 0.0 },
             max_width:      0.0,
             em_size:        0.0,
         }
@@ -81,7 +93,7 @@ impl RichTextLayoutCache {
     /// The size of the laid out text (width, height)
     ///
     #[inline]
-    pub fn size(&self) -> UiSize { UiSize(self.size.0 as f64, self.size.1 as f64) }
+    pub fn size(&self) -> UiSize { UiSize(self.size.width as f64, self.size.height as f64) }
 
     ///
     /// Lays out the given rope, generating and storing the glyphs for it
@@ -127,7 +139,7 @@ impl RichTextLayoutCache {
 
         // Calculate the size of the laid out text (everything was just laid out, so this starts from the top)
         let size_width  = self.recalc_size_from(0, usize::MAX, 0);
-        self.size.0     = size_width;
+        self.size.width = size_width;
     }
 
     ///
@@ -209,8 +221,8 @@ impl RichTextLayoutCache {
         match self.find_relayout_start(first_pos) {
             // The text before the first affected line is unaffected, so re-layout from that line and keep the
             // lines before it
-            Some((start_line, pos)) => {
-                self.relayout_from(start_line, pos, delta, edit_end);
+            Some(start) => {
+                self.relayout_from(start.line_idx, start.pos, delta, edit_end);
             },
 
             // There's nothing laid out yet, so re-layout the whole rope
@@ -228,7 +240,7 @@ impl RichTextLayoutCache {
     ///
     /// Returns None if there's nothing laid out (in which case a full re-layout is needed).
     ///
-    fn find_relayout_start(&self, range_start: usize) -> Option<(usize, usize)> {
+    fn find_relayout_start(&self, range_start: usize) -> Option<RelayoutStart> {
         // Nothing has been laid out yet, so a full re-layout is needed
         if self.lines.is_empty() {
             return None;
@@ -264,10 +276,10 @@ impl RichTextLayoutCache {
         // couldn't be loaded). Its old position can't be used in the edited rope in that case, so re-layout from
         // the start of the rope instead.
         if range_start < pos {
-            return Some((0, 0));
+            return Some(RelayoutStart { line_idx: 0, pos: 0 });
         }
 
-        Some((start_line, pos))
+        Some(RelayoutStart { line_idx: start_line, pos })
     }
 
     ///
@@ -283,7 +295,7 @@ impl RichTextLayoutCache {
     fn relayout_from(&mut self, start_line: usize, pos: usize, delta: i64, edit_end: usize) {
         // The width of the layout before this change, and the widest line in the part that's about to be re-laid
         // out (used to decide whether the widest line survives in the part that's kept)
-        let old_total_width = self.size.0;
+        let old_total_width = self.size.width;
 
         // Peel the old suffix off, keeping the lines before the first affected line in place in `self.lines` (this
         // only moves the suffix, and the re-laid-out lines are appended in place rather than into a second vector)
@@ -347,7 +359,7 @@ impl RichTextLayoutCache {
             // The widest line may have been in the replaced suffix, so re-check the kept lines
             self.lines[..start_line].iter().map(|line| line.width).fold(0.0, f32::max)
         };
-        self.size.0 = kept_width.max(suffix_width);
+        self.size.width = kept_width.max(suffix_width);
     }
 
     ///
@@ -401,7 +413,7 @@ impl RichTextLayoutCache {
             max_width           = max_width.max(line.width);
         }
 
-        self.size.1 = height;
+        self.size.height = height;
 
         max_width
     }

@@ -19,6 +19,17 @@ const MAX_CACHED_BYTES: usize = 4 * 1024 * 1024;
 const ESTIMATED_ENTRY_OVERHEAD: usize = 128;
 
 ///
+/// The result of shaping a token before its glyphs are converted to the compact cached representation
+///
+pub(super) struct TokenShape {
+    /// The glyphs, positioned relative to the start of the token
+    pub(super) glyphs: Vec<GlyphPosition>,
+
+    /// The width occupied by the token
+    pub(super) width: f32,
+}
+
+///
 /// A token that has been shaped: its compact glyphs (positioned relative to the start of the token) and the width
 /// that it occupies
 ///
@@ -35,7 +46,8 @@ impl ShapedToken {
     ///
     /// Converts the shaper's output to the compact representation used by both the token cache and laid-out runs
     ///
-    fn from_positions(glyphs: Vec<GlyphPosition>, width: f32) -> Self {
+    fn from_positions(shape: TokenShape) -> Self {
+        let TokenShape { glyphs, width } = shape;
         let mut compact_glyphs = Vec::with_capacity(glyphs.len());
         let mut y_offsets      = None;
 
@@ -193,11 +205,10 @@ impl ShapedTokenCache {
     ///
     /// Retrieves the shaped token, calling `shape` to generate it if it isn't already cached
     ///
-    pub(super) fn shape_token(&self, text: &str, em_size: f32, shape: impl FnOnce() -> (Vec<GlyphPosition>, f32)) -> Arc<ShapedToken> {
+    pub(super) fn shape_token(&self, text: &str, em_size: f32, shape: impl FnOnce() -> TokenShape) -> Arc<ShapedToken> {
         // Long tokens are shaped directly without being cached
         if text.len() > MAX_CACHED_TOKEN_LEN {
-            let (glyphs, width) = shape();
-            return Arc::new(ShapedToken::from_positions(glyphs, width));
+            return Arc::new(ShapedToken::from_positions(shape()));
         }
 
         let em_bits = em_size.to_bits();
@@ -210,8 +221,7 @@ impl ShapedTokenCache {
         }
 
         // Shape the token (without holding the lock, so other layouts using this font aren't blocked)
-        let (glyphs, width) = shape();
-        let shaped          = Arc::new(ShapedToken::from_positions(glyphs, width));
+        let shaped = Arc::new(ShapedToken::from_positions(shape()));
 
         // Store it for next time
         if let Ok(mut state) = self.state.lock() {
@@ -253,8 +263,9 @@ mod tests {
     #[test]
     fn test_cached_tokens_share_compact_glyphs_and_keep_offsets() {
         let cache = ShapedTokenCache::new();
-        let first = cache.shape_token("marks", 18.0, || {
-            (vec![glyph(1, 1.5, 0.0), glyph(2, 2.5, 3.0), glyph(3, 4.5, 0.0)], 10.0)
+        let first = cache.shape_token("marks", 18.0, || TokenShape {
+            glyphs: vec![glyph(1, 1.5, 0.0), glyph(2, 2.5, 3.0), glyph(3, 4.5, 0.0)],
+            width:  10.0,
         });
         let second = cache.shape_token("marks", 18.0, || panic!("cached token was shaped again"));
 
@@ -282,7 +293,10 @@ mod tests {
         // insertions must cause at least one eviction even though each individual token is small.
         for index in 0..insertions {
             let text = format!("token-{index}");
-            let _    = cache.shape_token(&text, 18.0, || (vec![glyph(1, 0.0, 0.0)], 1.0));
+            let _    = cache.shape_token(&text, 18.0, || TokenShape {
+                glyphs: vec![glyph(1, 0.0, 0.0)],
+                width:  1.0,
+            });
         }
 
         assert!(cache.len() > 0);
