@@ -155,6 +155,24 @@ fn test_measure_uses_cached_alignment() {
         1010.0,
     );
 
+    // Partial measurements and the end-of-line fast path use the same cached alignment as full-line measurements
+    for range in [2..2, 2..8, rope.len()..rope.len()] {
+        let expected = measure(&left, range.clone());
+        let actual   = measure(&right, range);
+
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().zip(expected.iter()) {
+            assert_near(
+                actual.bounds().origin().0 as f32,
+                expected.bounds().origin().0 as f32 + 1000.0 - content_width,
+            );
+            assert_near(
+                actual.bounds().size().0 as f32,
+                expected.bounds().size().0 as f32,
+            );
+        }
+    }
+
     let mut centre = test_layout_cache();
     centre.layout(
         &aligned_rope("Hello world", TextAlignment::Center),
@@ -251,6 +269,20 @@ fn test_measure_clamps_ranges_and_utf8_boundaries() {
         clamped_caret[0].bounds().origin().0 as f32,
         10.0 + cache.lines[0].width,
     );
+}
+
+#[test]
+fn test_measure_malformed_utf8_caret_is_zero_width() {
+    let mut cache = test_layout_cache();
+    let mut rope = RichText::from(vec![0xf0, 0x9f, 0x92, b'a', 0xff, b'b']);
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+    cache.layout(&rope, 1000.0, 18.0);
+
+    for pos in 0..=rope.len() {
+        let caret = measure(&cache, pos..pos);
+        assert_eq!(caret.len(), 1, "caret at {pos}");
+        assert_eq!(caret[0].bounds().size().0, 0.0, "caret at {pos}");
+    }
 }
 
 #[test]

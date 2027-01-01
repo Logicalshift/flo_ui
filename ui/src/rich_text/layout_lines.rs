@@ -118,6 +118,9 @@ pub(super) struct RichTextLayoutLine {
     /// The width of this line: the x position of the right edge of its content after text alignment
     pub(super) width: f32,
 
+    /// The right edge of this line's content before text alignment is applied
+    pub(super) content_width: f32,
+
     /// The height of this line (including the line gap)
     pub(super) height: f32,
 
@@ -326,12 +329,13 @@ impl LineLayoutState {
         let runs = mem::take(&mut self.runs).into_iter().map(PendingRun::finish).collect::<Box<[_]>>();
 
         RichTextLayoutLine {
-            range:        self.cell_range.take().unwrap_or(0..0),
-            baseline:     self.baseline,
-            width:        width,
-            height:       self.height(em_size),
-            height_so_far:   0.0,
-            runs:         runs,
+            range:         self.cell_range.take().unwrap_or(0..0),
+            baseline:      self.baseline,
+            width:         width,
+            content_width: self.x_pos,
+            height:        self.height(em_size),
+            height_so_far: 0.0,
+            runs:          runs,
         }
     }
 }

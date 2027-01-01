@@ -86,8 +86,9 @@ struct LineQuery {
 ///
 /// Measures a range in a laid out rope
 ///
-/// Line positions and alignment are read from the cache. Only the lines that intersect the range are walked, and
-/// the shaped-token cache is used to recover their horizontal positions.
+/// Line positions, alignment and content widths are read from the cache. Only the lines that intersect the range are
+/// walked, and only as far as the end of the requested range. The shaped-token cache is used to recover horizontal
+/// positions within that prefix.
 ///
 pub(super) fn measure(
     cache:              &RichTextLayoutCache,
@@ -468,20 +469,45 @@ fn measure_line(
             ascent:     0.0,
             descent:    0.0,
         };
-        finish_line_measurements(line, vec![measurement], 0.0, query.caret, origin, result);
+        finish_line_measurements(line, vec![measurement], query.caret, origin, result);
         return;
     }
+
+    if query.caret && query.start >= line_range.end {
+        // The aligned right edge is already cached. Only the vertical metrics need to be looked up for an end-of-line
+        // caret (including a caret in whitespace dropped by wrapping).
+        let x = line.content_width;
+        let (ascent, descent) = metrics_at(cache, fonts, query.start, &line_range, em_size);
+        let measurement = PendingMeasurement {
+            start_x:    x,
+            end_x:      x,
+            ascent:     ascent,
+            descent:    descent,
+        };
+
+        finish_line_measurements(line, vec![measurement], true, origin, result);
+        return;
+    }
+
+    // There's no need to read beyond the requested range. A caret at a token boundary belongs to the token on its
+    // right, so read one whole character past it to include that token. Elsewhere the final (possibly truncated)
+    // token is sufficient: shaping its prefix gives exactly the offset needed at the query boundary.
+    let measurement_end = if query.caret {
+        char_end_after(&cache.rope, query.start).min(line_range.end)
+    } else {
+        query.end.min(line_range.end)
+    };
 
     let mut pending = vec![];
     let mut pos = line_range.start;
     let mut pen_x = 0.0;
     let mut previous_x = 0.0;
 
-    while pos < line_range.end {
+    while pos < measurement_end {
         // Follow the same attribute and UTF-8 boundary rules as layout_range(), so that the text shaped here has
         // exactly the same token boundaries and fonts as the cached line.
         let (attr, extent) = cache.rope.read_attributes(pos);
-        let mut attribute_end = extent.end.max(pos + 1).min(rope_len).min(line_range.end);
+        let mut attribute_end = extent.end.max(pos + 1).min(rope_len).min(measurement_end);
         let mut attr = attr;
 
         if attribute_end < rope_len && is_continuation_byte(&cache.rope, attribute_end) {
@@ -490,7 +516,7 @@ fn measure_line(
             if char_start > pos {
                 attribute_end = char_start;
             } else {
-                attribute_end = char_end_after(&cache.rope, pos).min(line_range.end);
+                attribute_end = char_end_after(&cache.rope, pos).min(measurement_end);
                 attr = cache
                     .rope
                     .read_attributes(attribute_end.saturating_sub(1).max(pos))
@@ -500,7 +526,7 @@ fn measure_line(
 
         // A malformed range must not cause the measurement walk to stop making progress.
         if attribute_end <= pos {
-            attribute_end = (pos + 1).min(line_range.end);
+            attribute_end = (pos + 1).min(measurement_end);
         }
 
         let Some(font) = fonts.font(&attr.font) else {
@@ -537,35 +563,67 @@ fn measure_line(
                             ascent:     ascent,
                             descent:    descent,
                         });
+
+                        if query.caret {
+                            break;
+                        }
                     }
                 }
 
                 TextTokenKind::Space | TextTokenKind::Word => {
+                    if query.caret {
+                        if let Some((query_start, _)) = token_query {
+                            // Only the prefix before the caret affects its position. In particular, don't shape the
+                            // token at all when the caret is on its left boundary.
+                            let offset = boundary_offset(
+                                token_text,
+                                query_start.saturating_sub(token_start),
+                                false,
+                            );
+                            let offset_x = if offset == 0 {
+                                0.0
+                            } else {
+                                layout_token(&font, &token_text[..offset], em_size).width()
+                            };
+                            let x = pen_x + offset_x;
+
+                            pending.push(PendingMeasurement {
+                                start_x:    x,
+                                end_x:      x,
+                                ascent:     ascent,
+                                descent:    descent,
+                            });
+                            break;
+                        }
+                    }
+
                     let shaped = layout_token(&font, token_text, em_size);
                     let width = shaped.width();
 
-                    if let Some((query_start, query_end)) = token_query {
-                        let start_offset = boundary_offset(
-                            token_text,
-                            query_start.saturating_sub(token_start),
-                            false,
-                        );
-                        let end_offset = boundary_offset(
-                            token_text,
-                            query_end.saturating_sub(token_start),
-                            true,
-                        );
-                        let start_x =
-                            pen_x + token_offset(&font, token_text, start_offset, width, em_size);
-                        let end_x =
-                            pen_x + token_offset(&font, token_text, end_offset, width, em_size);
+                    if !query.caret {
+                        if let Some((query_start, query_end)) = token_query {
+                            let start_offset = boundary_offset(
+                                token_text,
+                                query_start.saturating_sub(token_start),
+                                false,
+                            );
+                            let end_offset = boundary_offset(
+                                token_text,
+                                query_end.saturating_sub(token_start),
+                                true,
+                            );
+                            let start_x =
+                                pen_x + token_offset(&font, token_text, start_offset, width, em_size);
+                            let end_x =
+                                pen_x + token_offset(&font, token_text, end_offset, width, em_size);
 
-                        pending.push(PendingMeasurement {
-                            start_x: start_x,
-                            end_x: end_x,
-                            ascent: ascent,
-                            descent: descent,
-                        });
+                            pending.push(PendingMeasurement {
+                                start_x: start_x,
+                                end_x: end_x,
+                                ascent: ascent,
+                                descent: descent,
+                            });
+                        }
                     }
 
                     pen_x = pen_x + width;
@@ -598,7 +656,7 @@ fn measure_line(
         });
     }
 
-    finish_line_measurements(line, pending, pen_x, query.caret, origin, result);
+    finish_line_measurements(line, pending, query.caret, origin, result);
 }
 
 ///
@@ -713,14 +771,12 @@ fn metrics_at(
 fn finish_line_measurements(
     line:           &RichTextLayoutLine,
     pending:        Vec<PendingMeasurement>,
-    content_width:  f32,
     caret:          bool,
     origin:         (f32, f32),
     result:         &mut Vec<RichTextMeasurement>,
 ) {
-    // line.width includes the alignment shift, whereas pen_x is the unshifted right edge. Their difference recovers
-    // the alignment without needing to lay out any other line or retain a separate alignment value in the cache.
-    let alignment_offset    = line.width - content_width;
+    // Recover the alignment from the aligned and unaligned right edges.
+    let alignment_offset    = line.width - line.content_width;
     let has_width           = pending
         .iter()
         .any(|measurement| measurement.start_x != measurement.end_x);

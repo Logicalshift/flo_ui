@@ -43,7 +43,8 @@ fn drawn_glyphs(drawing: &[Draw]) -> Vec<GlyphPosition> {
 fn test_layout_storage_is_compact() {
     assert_eq!(std::mem::size_of::<RunGlyph>(), 8);
     assert_eq!(std::mem::size_of::<RichTextLayoutRun>(), 40);
-    assert_eq!(std::mem::size_of::<RichTextLayoutLine>(), 48);
+    // The content width lets measurement stop at the requested range rather than walk the whole line
+    assert_eq!(std::mem::size_of::<RichTextLayoutLine>(), 56);
 }
 
 #[test]
