@@ -1,8 +1,10 @@
 use super::font_cache::LoadedFont;
+use super::shaped_token_cache::ShapedToken;
 
 use flo_draw::canvas::*;
 
 use std::ops::{Range};
+use std::sync::Arc;
 
 ///
 /// The kinds of token that text can be split into for the purposes of wrapping
@@ -66,7 +68,7 @@ pub(super) fn tokenize(text: &str) -> impl Iterator<Item = (Range<usize>, TextTo
 /// Shaped tokens are cached with the font, so a token that has been laid out before at the same em size isn't
 /// shaped again.
 ///
-pub(super) fn layout_token(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<GlyphPosition>, f32) {
+pub(super) fn layout_token(font: &LoadedFont, text: &str, em_size: f32) -> Arc<ShapedToken> {
     font.shaped_tokens().shape_token(text, em_size, || shape_token(font, text, em_size))
 }
 

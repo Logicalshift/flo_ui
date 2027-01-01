@@ -1,10 +1,13 @@
 use super::helpers::*;
 
 use crate::rich_text::*;
+use crate::rich_text::shaped_token_cache::ShapedToken;
 use crate::rich_text::text_tokenizer::layout_token;
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};
+
+use std::sync::Arc;
 
 ///
 /// Loads the Lato font from a new font cache
@@ -27,14 +30,15 @@ fn uncached_shape(font: &LoadedFont, text: &str, em_size: f32) -> (Vec<GlyphPosi
     (layout.to_glyphs(), width)
 }
 
-fn assert_same_shape(actual: &(Vec<GlyphPosition>, f32), expected: &(Vec<GlyphPosition>, f32)) {
-    assert_eq!(actual.1, expected.1);
-    assert_eq!(actual.0.len(), expected.0.len());
+fn assert_same_shape(actual: &ShapedToken, expected: &(Vec<GlyphPosition>, f32), em_size: f32) {
+    assert_eq!(actual.width(), expected.1);
+    assert_eq!(actual.glyphs().len(), expected.0.len());
 
-    for (actual, expected) in actual.0.iter().zip(expected.0.iter()) {
-        assert_eq!(actual.id, expected.id);
-        assert_eq!(actual.location, expected.location);
-        assert_eq!(actual.em_size, expected.em_size);
+    for (index, (glyph, expected)) in actual.glyphs().iter().zip(expected.0.iter()).enumerate() {
+        assert_eq!(glyph.id as u32, expected.id.0);
+        assert_eq!(glyph.x, expected.location.0);
+        assert_eq!(actual.y_offset(index), expected.location.1);
+        assert_eq!(expected.em_size, em_size);
     }
 }
 
@@ -47,8 +51,9 @@ fn test_cached_token_matches_uncached_shape() {
     let first  = layout_token(&font, "Hello", 18.0);
     let second = layout_token(&font, "Hello", 18.0);
 
-    assert_same_shape(&first, &expected);
-    assert_same_shape(&second, &expected);
+    assert_same_shape(&first, &expected, 18.0);
+    assert_same_shape(&second, &expected, 18.0);
+    assert!(Arc::ptr_eq(&first, &second), "cache hits should share glyph storage");
     assert_eq!(font.shaped_tokens().len(), 1);
 }
 
@@ -59,9 +64,9 @@ fn test_token_cache_is_keyed_by_em_size() {
     let small = layout_token(&font, "Hello", 12.0);
     let large = layout_token(&font, "Hello", 24.0);
 
-    assert_same_shape(&small, &uncached_shape(&font, "Hello", 12.0));
-    assert_same_shape(&large, &uncached_shape(&font, "Hello", 24.0));
-    assert!(large.1 > small.1);
+    assert_same_shape(&small, &uncached_shape(&font, "Hello", 12.0), 12.0);
+    assert_same_shape(&large, &uncached_shape(&font, "Hello", 24.0), 24.0);
+    assert!(large.width() > small.width());
     assert_eq!(font.shaped_tokens().len(), 2);
 }
 
@@ -72,7 +77,7 @@ fn test_long_tokens_are_not_cached() {
 
     let shaped = layout_token(&font, &long, 18.0);
 
-    assert_same_shape(&shaped, &uncached_shape(&font, &long, 18.0));
+    assert_same_shape(&shaped, &uncached_shape(&font, &long, 18.0), 18.0);
     assert_eq!(font.shaped_tokens().len(), 0);
 }
 
