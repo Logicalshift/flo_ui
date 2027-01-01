@@ -6,7 +6,6 @@ use super::text_tokenizer::*;
 
 use flo_ui_messages::rich_text::*;
 
-use flo_draw::canvas::*;
 use flo_rope::Rope;
 
 use std::sync::*;
@@ -131,7 +130,7 @@ pub(super) fn layout_range(
             // Lay out the text, wrapping it into lines as necessary (stopping if the rest of the old layout can be
             // re-used from this point)
             let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
-            if let Some(reuse_index) = layout_text_run(line, lines, &font, &attr.color, attr.line_layout.text_alignment, attr.word_wrapping, &text, pos, em_size, max_width, reuse_ref) {
+            if let Some(reuse_index) = layout_text_run(line, lines, &font, attr, &text, pos, em_size, max_width, reuse_ref) {
                 return Some(reuse_index);
             }
 
@@ -153,8 +152,7 @@ fn layout_midword(
     line:           &mut LineLayoutState,
     lines:          &mut Vec<RichTextLayoutLine>,
     font:           &LoadedFont,
-    color:          &Arc<Color>,
-    alignment:      TextAlignment,
+    attr:           &RichTextAttribute,
     text:           &str,
     cell_offset:    usize,
     em_size:        f32,
@@ -182,8 +180,7 @@ fn layout_midword(
             shaped.glyphs(),
             shaped.y_offsets(),
             font,
-            color,
-            alignment,
+            attr,
             (cell_offset + boundaries[start])..(cell_offset + boundaries[end]),
             em_size,
         );
@@ -280,9 +277,7 @@ fn layout_text_run(
     line:           &mut LineLayoutState,
     lines:          &mut Vec<RichTextLayoutLine>,
     font:           &LoadedFont,
-    color:          &Arc<Color>,
-    alignment:      TextAlignment,
-    word_wrapping:  WordWrapping,
+    attr:           &RichTextAttribute,
     text:           &str,
     cell_offset:    usize,
     em_size:        f32,
@@ -319,7 +314,7 @@ fn layout_text_run(
 
                 // Wrap to a new line if the token doesn't fit on the current one. `None` only allows explicit
                 // newlines to end a line.
-                if word_wrapping != WordWrapping::None && line.has_content && line.x_pos + width > max_width {
+                if attr.word_wrapping != WordWrapping::None && line.has_content && line.x_pos + width > max_width {
                     lines.push(line.finish(max_width, em_size));
                     line.reset();
 
@@ -329,16 +324,16 @@ fn layout_text_run(
                     }
                 }
 
-                if kind == TextTokenKind::Word && word_wrapping == WordWrapping::Midword && line.x_pos + width > max_width {
+                if kind == TextTokenKind::Word && attr.word_wrapping == WordWrapping::Midword && line.x_pos + width > max_width {
                     // The word still doesn't fit on an empty line, so split it at character boundaries. Words that
                     // fit on the next line are kept whole, just as they are with `Whitespace` wrapping.
                     let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
-                    if let Some(reuse_index) = layout_midword(line, lines, font, color, alignment, token_text, cell_offset + token_range.start, em_size, max_width, reuse_ref) {
+                    if let Some(reuse_index) = layout_midword(line, lines, font, attr, token_text, cell_offset + token_range.start, em_size, max_width, reuse_ref) {
                         return Some(reuse_index);
                     }
                 } else {
                     // Add the glyphs to the line
-                    line.add_glyphs(shaped.glyphs(), shaped.y_offsets(), font, color, alignment, cell_range, em_size);
+                    line.add_glyphs(shaped.glyphs(), shaped.y_offsets(), font, attr, cell_range, em_size);
                     line.x_pos += width;
                 }
             },

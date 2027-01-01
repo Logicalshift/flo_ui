@@ -122,18 +122,18 @@ fn test_runs_without_vertical_offsets_dont_store_them() {
 #[test]
 fn test_vertical_offsets_are_kept_when_runs_merge() {
     let font     = lato_font();
-    let color    = Arc::new(Color::Rgba(0.0, 0.0, 0.0, 1.0));
+    let attr     = lato_attribute((0.0, 0.0, 0.0, 1.0));
     let mut line = LineLayoutState::new();
 
     let glyph = |id: u16, x: f32| RunGlyph { x, id };
 
     // The first token is on the baseline, the second has a glyph that the shaper moved upwards, and the third is on
     // the baseline again: they share a font and colour, so they all end up in the same run
-    line.add_glyphs(&[glyph(1, 0.0), glyph(2, 5.0)], None, &font, &color, TextAlignment::Left, 0..2, 18.0);
+    line.add_glyphs(&[glyph(1, 0.0), glyph(2, 5.0)], None, &font, &attr, 0..2, 18.0);
     line.x_pos += 10.0;
-    line.add_glyphs(&[glyph(3, 0.0), glyph(4, 2.0)], Some(&[0.0, 4.5]), &font, &color, TextAlignment::Left, 2..4, 18.0);
+    line.add_glyphs(&[glyph(3, 0.0), glyph(4, 2.0)], Some(&[0.0, 4.5]), &font, &attr, 2..4, 18.0);
     line.x_pos += 10.0;
-    line.add_glyphs(&[glyph(5, 0.0)], None, &font, &color, TextAlignment::Left, 4..5, 18.0);
+    line.add_glyphs(&[glyph(5, 0.0)], None, &font, &attr, 4..5, 18.0);
 
     let line = line.finish(1000.0, 18.0);
 

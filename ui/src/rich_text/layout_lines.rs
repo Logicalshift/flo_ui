@@ -2,6 +2,7 @@ use super::font_cache::LoadedFont;
 pub(super) use super::glyph::RunGlyph;
 
 use flo_draw::canvas::*;
+use flo_ui_messages::rich_text::*;
 
 use std::mem;
 use std::ops::{Range};
@@ -245,7 +246,10 @@ impl LineLayoutState {
     ///
     /// Adds a run of glyphs to this line, updating the line's metrics and extending the range of cells it covers
     ///
-    pub(super) fn add_glyphs(&mut self, glyphs: &[RunGlyph], y_offsets: Option<&[f32]>, font: &LoadedFont, color: &Arc<Color>, alignment: TextAlignment, cell_range: Range<usize>, em_size: f32) {
+    pub(super) fn add_glyphs(&mut self, glyphs: &[RunGlyph], y_offsets: Option<&[f32]>, font: &LoadedFont, attr: &RichTextAttribute, cell_range: Range<usize>, em_size: f32) {
+        let color     = &attr.color;
+        let alignment = attr.line_layout.text_alignment;
+
         // Determine the metrics for this font (falling back to estimates based on the em size if the font doesn't provide them)
         let (ascent, descent, line_gap) = font.face().font_metrics(em_size)
             .map(|metrics| (metrics.ascender, metrics.descender, metrics.line_gap))
