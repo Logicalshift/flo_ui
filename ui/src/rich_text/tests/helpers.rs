@@ -33,6 +33,7 @@ pub(super) fn lato_attribute(color: (f32, f32, f32, f32)) -> RichTextAttribute {
         font:           Arc::new(FontSpec::from("Lato")),
         color:          Arc::new(Color::Rgba(color.0, color.1, color.2, color.3)),
         line_layout:    Arc::new(LineLayout::default()),
+        ..Default::default()
     }
 }
 

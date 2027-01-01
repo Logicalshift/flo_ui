@@ -33,6 +33,7 @@ fn other_attribute() -> RichTextAttribute {
         font:           Arc::new(FontSpec::from("Other")),
         color:          Arc::new(Color::Rgba(0.0, 0.0, 0.0, 1.0)),
         line_layout:    Arc::new(LineLayout::default()),
+        ..Default::default()
     }
 }
 

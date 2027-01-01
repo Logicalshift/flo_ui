@@ -25,10 +25,10 @@ fn main() {
         let bold_font  = base_font.clone().with_bold_weight();
 
         // The attributes used by the demo text
-        let base_attr      = RichTextAttribute { font: Arc::new(base_font.clone()), color: Arc::new(Color::Rgba(0.15, 0.15, 0.15, 1.0)), line_layout: Arc::new(LineLayout::default()) };
-        let bold_attr      = RichTextAttribute { font: Arc::new(bold_font),          color: Arc::new(Color::Rgba(0.0, 0.0, 0.6, 1.0)),   line_layout: Arc::new(LineLayout::default()) };
-        let accent_attr    = RichTextAttribute { font: Arc::new(base_font.clone()), color: Arc::new(Color::Rgba(0.6, 0.0, 0.0, 1.0)),   line_layout: Arc::new(LineLayout::default()) };
-        let center_attr    = RichTextAttribute { font: Arc::new(base_font),          color: Arc::new(Color::Rgba(0.0, 0.4, 0.0, 1.0)),   line_layout: Arc::new(LineLayout { text_alignment: TextAlignment::Center }) };
+        let base_attr      = RichTextAttribute { font: Arc::new(base_font.clone()), color: Arc::new(Color::Rgba(0.15, 0.15, 0.15, 1.0)), line_layout: Arc::new(LineLayout::default()), ..Default::default() };
+        let bold_attr      = RichTextAttribute { font: Arc::new(bold_font),         color: Arc::new(Color::Rgba(0.0, 0.0, 0.6, 1.0)),    line_layout: Arc::new(LineLayout::default()), ..Default::default() };
+        let accent_attr    = RichTextAttribute { font: Arc::new(base_font.clone()), color: Arc::new(Color::Rgba(0.6, 0.0, 0.0, 1.0)),    line_layout: Arc::new(LineLayout::default()), ..Default::default() };
+        let center_attr    = RichTextAttribute { font: Arc::new(base_font),         color: Arc::new(Color::Rgba(0.0, 0.4, 0.0, 1.0)),    line_layout: Arc::new(LineLayout { text_alignment: TextAlignment::Center }), ..Default::default() };
 
         // Build the ropes for the heading and the body
         let heading = build_rope(vec![
