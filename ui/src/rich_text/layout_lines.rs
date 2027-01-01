@@ -131,6 +131,11 @@ pub(super) struct RichTextLayoutLine {
     /// (and it's accumulated in line order so it matches what a full re-layout would produce exactly).
     pub(super) height_so_far: f32,
 
+    /// Whether the final character in `range` is a soft hyphen that is displayed as a hyphen at a line break
+    ///
+    /// The soft hyphen is included at the end of this line's cell range, and the following line starts after it.
+    pub(super) displays_soft_hyphen: bool,
+
     /// The runs of text on this line
     pub(super) runs: Box<[RichTextLayoutRun]>,
 }
@@ -333,13 +338,14 @@ impl LineLayoutState {
         let runs = mem::take(&mut self.runs).into_iter().map(PendingRun::finish).collect::<Box<[_]>>();
 
         RichTextLayoutLine {
-            range:         self.cell_range.take().unwrap_or(0..0),
-            baseline:      self.baseline,
-            width:         width,
-            content_width: self.x_pos,
-            height:        self.height(em_size),
-            height_so_far: 0.0,
-            runs:          runs,
+            range:                 self.cell_range.take().unwrap_or(0..0),
+            baseline:              self.baseline,
+            width:                 width,
+            content_width:         self.x_pos,
+            height:                self.height(em_size),
+            height_so_far:         0.0,
+            displays_soft_hyphen:  false,
+            runs:                  runs,
         }
     }
 }

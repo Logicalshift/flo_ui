@@ -370,7 +370,7 @@ fn find_character_boundary(
 ///
 /// A token whose position has been indexed for hit-testing
 ///
-struct IndexedToken {
+struct IndexedToken<'a> {
     /// The cells covered by the token
     range:      Range<usize>,
 
@@ -379,6 +379,12 @@ struct IndexedToken {
 
     /// The font used to shape prefixes of this token
     font_index: u32,
+
+    /// The attributes used to shape this token
+    attr:       &'a RichTextAttribute,
+
+    /// The soft hyphen displayed in this token, if any (as an absolute rope cell offset)
+    displayed_soft_hyphen: Option<usize>,
 }
 
 /// Long tokens gain little from an index (there are no preceding tokens to skip), and indexing them requires shaping
@@ -391,12 +397,12 @@ const MAX_INDEXED_TOKEN_LEN: usize = 64;
 /// This is built afresh for each hit test, so it doesn't increase the size of the layout cache.
 ///
 #[derive(Default)]
-struct LineMeasurementIndex {
-    tokens: Vec<IndexedToken>,
+struct LineMeasurementIndex<'a> {
+    tokens: Vec<IndexedToken<'a>>,
     fonts:  Vec<LoadedFont>,
 }
 
-impl LineMeasurementIndex {
+impl<'a> LineMeasurementIndex<'a> {
     ///
     /// Indexes a line, returning false if the regular measurement path should be used instead
     ///
@@ -405,10 +411,11 @@ impl LineMeasurementIndex {
     ///
     fn build(
         &mut self,
-        cache:      &RichTextLayoutCache,
-        fonts:      &mut RichTextFontCache,
-        line_range: &Range<usize>,
-        cells:      &[u8],
+        cache:                  &'a RichTextLayoutCache,
+        fonts:                  &mut RichTextFontCache,
+        line_range:             &Range<usize>,
+        cells:                  &[u8],
+        displayed_soft_hyphen:  Option<usize>,
     ) -> bool {
         let rope_len  = cache.rope.len();
         let em_size   = cache.em_size;
@@ -464,7 +471,9 @@ impl LineMeasurementIndex {
             };
 
             for (token_range, kind) in tokenize(text) {
-                let token_text = &text[token_range.clone()];
+                let token_text  = &text[token_range.clone()];
+                let token_start = pos + token_range.start;
+                let token_end   = pos + token_range.end;
                 if token_text.len() > MAX_INDEXED_TOKEN_LEN {
                     return false;
                 }
@@ -472,14 +481,16 @@ impl LineMeasurementIndex {
                 let width = match kind {
                     TextTokenKind::Newline => 0.0,
                     TextTokenKind::Space | TextTokenKind::Word => {
-                        layout_token(&self.fonts[font_index as usize], token_text, em_size).width()
+                        layout_token_for_attribute(&self.fonts[font_index as usize], attr, token_text, token_start, em_size, displayed_soft_hyphen).width()
                     }
                 };
 
                 self.tokens.push(IndexedToken {
-                    range:      (pos + token_range.start)..(pos + token_range.end),
+                    range:      token_start..token_end,
                     start_x:    pen_x,
                     font_index: font_index,
+                    attr:       attr,
+                    displayed_soft_hyphen: displayed_soft_hyphen.filter(|offset| *offset >= token_start && *offset < token_end),
                 });
                 pen_x = pen_x + width;
             }
@@ -519,7 +530,7 @@ impl LineMeasurementIndex {
         } else {
             let cells = cells.get((token.range.start - line_start)..(offset - line_start))?;
             let text = std::str::from_utf8(cells).ok()?;
-            layout_token(&self.fonts[token.font_index as usize], text, cache.em_size).width()
+            layout_token_for_attribute(&self.fonts[token.font_index as usize], token.attr, text, token.range.start, cache.em_size, token.displayed_soft_hyphen).width()
         };
 
         // Keep the same addition order as measure_line() and finish_line_measurements()
@@ -561,13 +572,14 @@ fn find_in_indexed_line(
         return None;
     };
     let mut index = LineMeasurementIndex::default();
+    let line = &cache.lines[line_idx];
+    let displayed_soft_hyphen = displayed_soft_hyphen(line, line_range);
 
-    if !index.build(cache, &mut fonts, line_range, cells) {
+    if !index.build(cache, &mut fonts, line_range, cells, displayed_soft_hyphen) {
         index.release(&mut fonts);
         return None;
     }
 
-    let line = &cache.lines[line_idx];
     let alignment_offset = line.width - line.content_width;
     let mut caret_x = |offset: usize| -> Option<f32> {
         if offset == first_offset {
@@ -729,6 +741,17 @@ fn line_cell_range(cache: &RichTextLayoutCache, line_idx: usize) -> Range<usize>
 }
 
 ///
+/// Returns the absolute rope offset of the soft hyphen displayed at the end of a line, if any
+///
+fn displayed_soft_hyphen(line: &RichTextLayoutLine, line_range: &Range<usize>) -> Option<usize> {
+    if line.displays_soft_hyphen {
+        Some(line_range.end - SOFT_HYPHEN.len_utf8())
+    } else {
+        None
+    }
+}
+
+///
 /// Measures the requested part of one line
 ///
 fn measure_line(
@@ -743,6 +766,7 @@ fn measure_line(
     let line_range  = line_cell_range(cache, line_idx);
     let rope_len    = cache.rope.len();
     let em_size     = cache.em_size;
+    let displayed_soft_hyphen = displayed_soft_hyphen(line, &line_range);
 
     if line.runs.is_empty() {
         // There are no shaped runs from which to recover horizontal or vertical metrics. Empty lines always start at
@@ -867,7 +891,7 @@ fn measure_line(
                             let offset_x = if offset == 0 {
                                 0.0
                             } else {
-                                layout_token(&font, &token_text[..offset], em_size).width()
+                                layout_token_for_attribute(&font, attr, &token_text[..offset], token_start, em_size, displayed_soft_hyphen).width()
                             };
                             let x = pen_x + offset_x;
 
@@ -881,7 +905,7 @@ fn measure_line(
                         }
                     }
 
-                    let shaped = layout_token(&font, token_text, em_size);
+                    let shaped = layout_token_for_attribute(&font, attr, token_text, token_start, em_size, displayed_soft_hyphen);
                     let width = shaped.width();
 
                     if !query.caret {
@@ -896,10 +920,8 @@ fn measure_line(
                                 query_end.saturating_sub(token_start),
                                 true,
                             );
-                            let start_x =
-                                pen_x + token_offset(&font, token_text, start_offset, width, em_size);
-                            let end_x =
-                                pen_x + token_offset(&font, token_text, end_offset, width, em_size);
+                            let start_x = pen_x + token_offset(&font, attr, token_text, token_start, start_offset, width, em_size, displayed_soft_hyphen);
+                            let end_x = pen_x + token_offset(&font, attr, token_text, token_start, end_offset, width, em_size, displayed_soft_hyphen);
 
                             pending.push(PendingMeasurement {
                                 start_x: start_x,
@@ -998,11 +1020,14 @@ fn boundary_offset(text: &str, offset: usize, round_up: bool) -> usize {
 /// Finds the horizontal offset of a byte boundary within a shaped token
 ///
 fn token_offset(
-    font:       &super::font_cache::LoadedFont,
-    text:       &str,
-    offset:     usize,
-    full_width: f32,
-    em_size:    f32,
+    font:                   &super::font_cache::LoadedFont,
+    attr:                   &RichTextAttribute,
+    text:                   &str,
+    text_offset:            usize,
+    offset:                 usize,
+    full_width:             f32,
+    em_size:                f32,
+    displayed_soft_hyphen:  Option<usize>,
 ) -> f32 {
     if offset == 0 {
         0.0
@@ -1011,7 +1036,7 @@ fn token_offset(
         // when shaping a prefix on its own would produce different kerning or ligatures.
         full_width
     } else {
-        layout_token(font, &text[..offset], em_size).width()
+        layout_token_for_attribute(font, attr, &text[..offset], text_offset, em_size, displayed_soft_hyphen).width()
     }
 }
 

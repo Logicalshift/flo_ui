@@ -108,6 +108,34 @@ fn test_apply_action_midword_matches_full_relayout() {
 }
 
 #[test]
+fn test_apply_action_soft_hyphenation_matches_full_relayout() {
+    let max_width = lato_text_width("hy-", 18.0).max(lato_text_width("phen", 18.0)) + 1.0;
+    let mut cache = test_layout_cache();
+    let mut full = test_layout_cache();
+    let mut rope = wrapping_rope("h\u{00ad}y\u{00ad}phen", WordWrapping::SoftHyphenation);
+
+    cache.layout(&rope, max_width, 18.0);
+    assert!(cache.lines[0].displays_soft_hyphen);
+
+    // Edit the prefix, remove and reinsert the first soft hyphen, then remove the second. Length changes exercise
+    // re-used line ranges as well as adding and removing displayed hyphens.
+    let actions = vec![
+        RopeAction::Replace(0..1, b"j".to_vec()),
+        RopeAction::Replace(1..3, vec![]),
+        RopeAction::Replace(1..1, "\u{00ad}".as_bytes().to_vec()),
+        RopeAction::Replace(4..6, vec![]),
+    ];
+
+    for action in actions {
+        cache.apply_action(std::iter::once(action.clone()));
+        rope.edit(action.clone());
+        full.layout(&rope, max_width, 18.0);
+
+        assert_layouts_match(&cache, &full, &format!("soft hyphen action {:?}", action));
+    }
+}
+
+#[test]
 fn test_apply_action_matches_full_relayout() {
     // Check that applying an action incrementally produces the same layout as re-laying out the whole rope
     let actions = vec![

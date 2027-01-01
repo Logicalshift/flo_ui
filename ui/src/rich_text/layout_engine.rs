@@ -172,8 +172,8 @@ fn layout_midword(
             }
         }
 
-        let end     = midword_fit_end(font, text, &boundaries, start, em_size, max_width);
-        let shaped  = layout_token(font, &text[boundaries[start]..boundaries[end]], em_size);
+        let end     = midword_fit_end(font, attr, text, cell_offset, &boundaries, start, em_size, max_width);
+        let shaped  = layout_token_for_attribute(font, attr, &text[boundaries[start]..boundaries[end]], cell_offset + boundaries[start], em_size, None);
         let width   = shaped.width();
 
         line.add_glyphs(
@@ -197,6 +197,136 @@ fn layout_midword(
 }
 
 ///
+/// Lays out a word using soft hyphens as preferred break opportunities
+///
+/// Soft hyphens are invisible unless a break is made at them. The latest opportunity that fits is preferred, and a
+/// visible hyphen is included in that line's width. If no opportunity fits on an empty line, the remainder is laid
+/// out using the regular mid-word splitter.
+///
+fn layout_soft_hyphenation(
+    line:           &mut LineLayoutState,
+    lines:          &mut Vec<RichTextLayoutLine>,
+    font:           &LoadedFont,
+    attr:           &RichTextAttribute,
+    text:           &str,
+    cell_offset:    usize,
+    em_size:        f32,
+    max_width:      f32,
+    mut reuse:      Option<&mut SuffixReuse>,
+) -> Option<usize> {
+    let mut start = 0;
+
+    loop {
+        let remaining        = &text[start..];
+        let remaining_offset = cell_offset + start;
+
+        // A soft-hyphen break can converge with an old line in the middle of a word
+        if !line.has_content {
+            if let Some(reuse) = reuse.as_mut() {
+                if let Some(reuse_index) = reuse.find(remaining_offset) {
+                    return Some(reuse_index);
+                }
+            }
+        }
+
+        // If the remainder fits, none of its soft hyphens are displayed
+        let shaped = layout_token_for_attribute(font, attr, remaining, remaining_offset, em_size, None);
+        let width  = shaped.width();
+
+        if line.x_pos + width <= max_width {
+            line.add_glyphs(
+                shaped.glyphs(),
+                shaped.y_offsets(),
+                font,
+                attr,
+                remaining_offset..(cell_offset + text.len()),
+                em_size,
+            );
+            line.x_pos += width;
+            return None;
+        }
+
+        // Prefer the latest soft hyphen that fits on this line. The selected character is included in the fragment
+        // and replaced with a visible hyphen by layout_token_for_attribute().
+        if let Some((soft_start, soft_end)) = soft_hyphen_break(font, attr, remaining, remaining_offset, line.x_pos, em_size, max_width) {
+            let displayed_at = remaining_offset + soft_start;
+            let shaped       = layout_token_for_attribute(font, attr, &remaining[..soft_end], remaining_offset, em_size, Some(displayed_at));
+            let width        = shaped.width();
+
+            line.add_glyphs(
+                shaped.glyphs(),
+                shaped.y_offsets(),
+                font,
+                attr,
+                remaining_offset..(remaining_offset + soft_end),
+                em_size,
+            );
+            line.x_pos += width;
+
+            let mut finished = line.finish(max_width, em_size);
+            finished.displays_soft_hyphen = true;
+            lines.push(finished);
+            line.reset();
+
+            start += soft_end;
+            continue;
+        }
+
+        // No soft hyphen fits on the current line. First give the whole remainder a chance to fit on an empty line.
+        if line.has_content {
+            lines.push(line.finish(max_width, em_size));
+            line.reset();
+            continue;
+        }
+
+        // The remainder is too long for an empty line and has no usable soft hyphen, so fall back to Midword.
+        let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
+        return layout_midword(line, lines, font, attr, remaining, remaining_offset, em_size, max_width, reuse_ref);
+    }
+}
+
+///
+/// Finds the latest soft hyphen whose preceding fragment (including a displayed hyphen) fits on the current line
+///
+/// Returns the byte range of the soft hyphen within `text`. Opportunities at either edge of the visible word are
+/// ignored because they would produce a hyphen without any preceding text or an empty remainder.
+///
+fn soft_hyphen_break(
+    font:           &LoadedFont,
+    attr:           &RichTextAttribute,
+    text:           &str,
+    text_offset:    usize,
+    line_x:         f32,
+    em_size:        f32,
+    max_width:      f32,
+) -> Option<(usize, usize)> {
+    for (soft_start, _) in text.match_indices(SOFT_HYPHEN).rev() {
+        let soft_end = soft_start + SOFT_HYPHEN.len_utf8();
+
+        if !text[..soft_start].chars().any(|ch| ch != SOFT_HYPHEN)
+            || !text[soft_end..].chars().any(|ch| ch != SOFT_HYPHEN)
+        {
+            continue;
+        }
+
+        let shaped = layout_token_for_attribute(
+            font,
+            attr,
+            &text[..soft_end],
+            text_offset,
+            em_size,
+            Some(text_offset + soft_start),
+        );
+
+        if line_x + shaped.width() <= max_width {
+            return Some((soft_start, soft_end));
+        }
+    }
+
+    None
+}
+
+///
 /// Finds the end of the longest prefix of a word that fits in the available width
 ///
 /// `start` and the returned value are indices into `boundaries`, rather than byte offsets. At least one character is
@@ -205,12 +335,14 @@ fn layout_midword(
 /// then finds the exact boundary.
 ///
 fn midword_fit_end(
-    font:       &LoadedFont,
-    text:       &str,
-    boundaries: &[usize],
-    start:      usize,
-    em_size:    f32,
-    max_width:  f32,
+    font:        &LoadedFont,
+    attr:        &RichTextAttribute,
+    text:        &str,
+    text_offset: usize,
+    boundaries:  &[usize],
+    start:       usize,
+    em_size:     f32,
+    max_width:   f32,
 ) -> usize {
     let last = boundaries.len() - 1;
     let mut best = start;
@@ -219,7 +351,7 @@ fn midword_fit_end(
     // Find a prefix that doesn't fit, bracketed by the best fitting prefix found so far
     let overflow = loop {
         let candidate = start.saturating_add(step).min(last);
-        let width     = layout_token(font, &text[boundaries[start]..boundaries[candidate]], em_size).width();
+        let width     = layout_token_for_attribute(font, attr, &text[boundaries[start]..boundaries[candidate]], text_offset + boundaries[start], em_size, None).width();
 
         if width <= max_width {
             best = candidate;
@@ -239,7 +371,7 @@ fn midword_fit_end(
 
     while low < high {
         let mid   = (low + high) / 2;
-        let width = layout_token(font, &text[boundaries[start]..boundaries[mid]], em_size).width();
+        let width = layout_token_for_attribute(font, attr, &text[boundaries[start]..boundaries[mid]], text_offset + boundaries[start], em_size, None).width();
 
         if width <= max_width {
             best = mid;
@@ -308,6 +440,14 @@ fn layout_text_run(
             },
 
             TextTokenKind::Space | TextTokenKind::Word => {
+                if kind == TextTokenKind::Word && attr.word_wrapping == WordWrapping::SoftHyphenation {
+                    let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
+                    if let Some(reuse_index) = layout_soft_hyphenation(line, lines, font, attr, token_text, cell_range.start, em_size, max_width, reuse_ref) {
+                        return Some(reuse_index);
+                    }
+                    continue;
+                }
+
                 // Lay out the token so that we can measure it and generate its glyphs
                 let shaped = layout_token(font, token_text, em_size);
                 let width  = shaped.width();

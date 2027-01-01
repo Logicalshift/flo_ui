@@ -53,6 +53,10 @@ pub enum WordWrapping {
 
     /// Word wrap mid-word if a word is too long for the line
     Midword,
+
+    /// Look for u00AD characters within the text: break there and add a hyphen if the word won't fit on the line and it improves layout.
+    /// Acts like 'Midword' for the cases where the word is still too long to fit on a single line.
+    SoftHyphenation,
 }
 
 impl Default for WordWrapping {

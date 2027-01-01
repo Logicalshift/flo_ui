@@ -26,6 +26,14 @@ pub(super) fn test_rope(text: &str) -> RichText {
 }
 
 ///
+/// Measures text directly with the Lato font used by the tests
+///
+pub(super) fn lato_text_width(text: &str, em_size: f32) -> f32 {
+    let face = CanvasFontFace::from_slice(include_bytes!("../../../test_data/Lato-Regular.ttf"));
+    measure_text(&face, text, em_size).pos.0 as f32
+}
+
+///
 /// Creates a rich text attribute that uses the Lato font
 ///
 pub(super) fn lato_attribute(color: (f32, f32, f32, f32)) -> RichTextAttribute {
@@ -140,8 +148,10 @@ pub(super) fn assert_layouts_match(actual: &RichTextLayoutCache, expected: &Rich
         assert_eq!(actual.range, expected.range, "{}", context);
         assert_eq!(actual.baseline, expected.baseline, "{}", context);
         assert_eq!(actual.width, expected.width, "{}", context);
+        assert_eq!(actual.content_width, expected.content_width, "{}", context);
         assert_eq!(actual.height, expected.height, "{}", context);
         assert_eq!(actual.height_so_far, expected.height_so_far, "{}", context);
+        assert_eq!(actual.displays_soft_hyphen, expected.displays_soft_hyphen, "{}", context);
         assert_eq!(actual.runs.len(), expected.runs.len(), "{}", context);
 
         for (actual_run, expected_run) in actual.runs.iter().zip(expected.runs.iter()) {

@@ -157,6 +157,146 @@ fn test_wrapping_midword_splits_at_utf8_boundaries() {
 }
 
 #[test]
+fn test_soft_hyphenation_without_soft_hyphens_matches_midword() {
+    let text = "aa aaaa abcdefghij";
+    let mut soft = test_layout_cache();
+    let mut midword = test_layout_cache();
+    let soft_rope = wrapping_rope(text, WordWrapping::SoftHyphenation);
+    let midword_rope = wrapping_rope(text, WordWrapping::Midword);
+
+    soft.layout(&soft_rope, 40.0, 18.0);
+    midword.layout(&midword_rope, 40.0, 18.0);
+
+    assert_layouts_match(&soft, &midword, "SoftHyphenation without soft hyphens");
+}
+
+#[test]
+fn test_soft_hyphen_is_invisible_when_not_used() {
+    let mut soft = test_layout_cache();
+    let mut plain = test_layout_cache();
+    let soft_rope = wrapping_rope("hy\u{00ad}phen", WordWrapping::SoftHyphenation);
+    let plain_rope = wrapping_rope("hyphen", WordWrapping::Midword);
+
+    soft.layout(&soft_rope, 1000.0, 18.0);
+    plain.layout(&plain_rope, 1000.0, 18.0);
+
+    assert_eq!(soft.lines.len(), 1);
+    assert_eq!(soft.lines[0].range, 0..soft_rope.len());
+    assert!(!soft.lines[0].displays_soft_hyphen);
+    assert_eq!(soft.lines[0].content_width, plain.lines[0].content_width);
+    assert_eq!(soft.lines[0].runs[0].glyphs, plain.lines[0].runs[0].glyphs);
+}
+
+#[test]
+fn test_soft_hyphenation_breaks_and_displays_a_hyphen() {
+    let text = "hy\u{00ad}phen";
+    let soft_end = 4;
+    let max_width = lato_text_width("hy-", 18.0).max(lato_text_width("phen", 18.0)) + 1.0;
+    assert!(lato_text_width("hyphen", 18.0) > max_width);
+
+    let mut cache = test_layout_cache();
+    let rope = wrapping_rope(text, WordWrapping::SoftHyphenation);
+    cache.layout(&rope, max_width, 18.0);
+
+    assert_eq!(cache.lines.len(), 2);
+    assert_eq!(cache.lines[0].range, 0..soft_end);
+    assert_eq!(cache.lines[1].range, soft_end..rope.len());
+    assert!(cache.lines[0].displays_soft_hyphen);
+    assert!(!cache.lines[1].displays_soft_hyphen);
+
+    let mut prefix = test_layout_cache();
+    let mut remainder = test_layout_cache();
+    prefix.layout(&wrapping_rope("hy-", WordWrapping::Whitespace), 1000.0, 18.0);
+    remainder.layout(&wrapping_rope("phen", WordWrapping::Whitespace), 1000.0, 18.0);
+
+    assert_eq!(cache.lines[0].runs[0].glyphs, prefix.lines[0].runs[0].glyphs);
+    assert_eq!(cache.lines[1].runs[0].glyphs, remainder.lines[0].runs[0].glyphs);
+    assert_eq!(cache.lines[0].content_width, prefix.lines[0].content_width);
+    assert_eq!(cache.lines[1].content_width, remainder.lines[0].content_width);
+}
+
+#[test]
+fn test_soft_hyphenation_uses_the_latest_fitting_opportunity() {
+    let text = "h\u{00ad}y\u{00ad}phen";
+    let second_soft_end = 6;
+    let max_width = lato_text_width("hy-", 18.0).max(lato_text_width("phen", 18.0)) + 1.0;
+    assert!(lato_text_width("hyphen", 18.0) > max_width);
+
+    let mut cache = test_layout_cache();
+    let rope = wrapping_rope(text, WordWrapping::SoftHyphenation);
+    cache.layout(&rope, max_width, 18.0);
+
+    assert_eq!(cache.lines.len(), 2);
+    assert_eq!(cache.lines[0].range, 0..second_soft_end);
+    assert_eq!(cache.lines[1].range, second_soft_end..rope.len());
+    assert!(cache.lines[0].displays_soft_hyphen);
+    assert!((cache.lines[0].content_width - lato_text_width("hy-", 18.0)).abs() < 0.001);
+}
+
+#[test]
+fn test_soft_hyphenation_can_break_after_existing_line_content() {
+    let text = "aa hy\u{00ad}phen";
+    let soft_end = 7;
+    let max_width = lato_text_width("aa", 18.0) + lato_text_width(" ", 18.0) + lato_text_width("hy-", 18.0) + 1.0;
+    assert!(lato_text_width("phen", 18.0) <= max_width);
+
+    let mut cache = test_layout_cache();
+    let rope = wrapping_rope(text, WordWrapping::SoftHyphenation);
+    cache.layout(&rope, max_width, 18.0);
+
+    assert_eq!(cache.lines.len(), 2);
+    assert_eq!(cache.lines[0].range, 0..soft_end);
+    assert_eq!(cache.lines[1].range, soft_end..rope.len());
+    assert!(cache.lines[0].displays_soft_hyphen);
+    assert!(cache.lines[0].content_width <= max_width);
+}
+
+#[test]
+fn test_soft_hyphenation_can_break_on_successive_lines() {
+    let text = "a\u{00ad}b\u{00ad}c\u{00ad}d\u{00ad}e\u{00ad}f";
+    let max_width = lato_text_width("ab-", 18.0)
+        .max(lato_text_width("cd-", 18.0))
+        .max(lato_text_width("ef", 18.0)) + 1.0;
+
+    let mut cache = test_layout_cache();
+    let rope = wrapping_rope(text, WordWrapping::SoftHyphenation);
+    cache.layout(&rope, max_width, 18.0);
+
+    assert_eq!(cache.lines.len(), 3);
+    assert_eq!(cache.lines[0].range, 0..6);
+    assert_eq!(cache.lines[1].range, 6..12);
+    assert_eq!(cache.lines[2].range, 12..rope.len());
+    assert!(cache.lines[0].displays_soft_hyphen);
+    assert!(cache.lines[1].displays_soft_hyphen);
+    assert!(!cache.lines[2].displays_soft_hyphen);
+
+    for (line, expected) in cache.lines.iter().zip(["ab-", "cd-", "ef"]) {
+        assert!((line.content_width - lato_text_width(expected, 18.0)).abs() < 0.001);
+    }
+}
+
+#[test]
+fn test_soft_hyphenation_falls_back_to_midword() {
+    let max_width = lato_text_width("a", 18.0);
+    let mut soft = test_layout_cache();
+    let mut midword = test_layout_cache();
+    let soft_rope = wrapping_rope("ab\u{00ad}cd", WordWrapping::SoftHyphenation);
+    let midword_rope = wrapping_rope("abcd", WordWrapping::Midword);
+
+    soft.layout(&soft_rope, max_width, 18.0);
+    midword.layout(&midword_rope, max_width, 18.0);
+
+    assert!(soft.lines.len() > 1);
+    assert_eq!(soft.lines.len(), midword.lines.len());
+    assert!(soft.lines.iter().all(|line| !line.displays_soft_hyphen));
+
+    for (soft, midword) in soft.lines.iter().zip(&midword.lines) {
+        assert_eq!(soft.content_width, midword.content_width);
+        assert_eq!(soft.runs[0].glyphs, midword.runs[0].glyphs);
+    }
+}
+
+#[test]
 fn test_newlines() {
     let mut cache = test_layout_cache();
 

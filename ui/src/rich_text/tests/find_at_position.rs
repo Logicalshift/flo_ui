@@ -134,6 +134,32 @@ fn test_find_characters_in_midword_wrapped_lines() {
 }
 
 #[test]
+fn test_find_soft_hyphenation_boundaries() {
+    let text = "hy\u{00ad}phen";
+    let soft_start = 2;
+    let soft_end = 4;
+    let max_width = lato_text_width("hy-", 18.0).max(lato_text_width("phen", 18.0)) + 1.0;
+    let mut cache = test_layout_cache();
+    let rope = wrapping_rope(text, WordWrapping::SoftHyphenation);
+    cache.layout(&rope, max_width, 18.0);
+    assert_eq!(cache.lines.len(), 2);
+
+    // The displayed hyphen belongs to the soft hyphen character on the preceding line
+    let before_hyphen = caret_x(&cache, soft_start);
+    let hyphen_middle = (before_hyphen + cache.lines[0].width) / 2.0;
+    assert_eq!(find_on_line(&cache, 0, hyphen_middle), Some(soft_start));
+    assert_eq!(find_on_line(&cache, 0, cache.lines[0].width), Some(soft_end));
+    assert_eq!(find_on_line(&cache, 1, 0.0), Some(soft_end));
+
+    // An unused soft hyphen has zero width, so exact ties prefer the boundary after it
+    let mut invisible = test_layout_cache();
+    invisible.layout(&rope, 1000.0, 18.0);
+    let x = caret_x(&invisible, soft_start);
+    assert_near(x, caret_x(&invisible, soft_end));
+    assert_eq!(find_on_line(&invisible, 0, x), Some(soft_end));
+}
+
+#[test]
 fn test_find_zero_width_ties_prefer_the_right() {
     let cache = layout_text("\u{300}a", 1000.0);
     let x = caret_x(&cache, 0);

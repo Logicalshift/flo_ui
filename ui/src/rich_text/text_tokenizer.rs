@@ -2,9 +2,13 @@ use super::font_cache::LoadedFont;
 use super::shaped_token_cache::ShapedToken;
 
 use flo_draw::canvas::*;
+use flo_ui_messages::rich_text::{RichTextAttribute, WordWrapping};
 
 use std::ops::{Range};
 use std::sync::Arc;
+
+/// The Unicode soft hyphen, which is invisible unless it is selected as a line-break opportunity
+pub(super) const SOFT_HYPHEN: char = '\u{00ad}';
 
 ///
 /// The kinds of token that text can be split into for the purposes of wrapping
@@ -70,6 +74,39 @@ pub(super) fn tokenize(text: &str) -> impl Iterator<Item = (Range<usize>, TextTo
 ///
 pub(super) fn layout_token(font: &LoadedFont, text: &str, em_size: f32) -> Arc<ShapedToken> {
     font.shaped_tokens().shape_token(text, em_size, || shape_token(font, text, em_size))
+}
+
+///
+/// Lays out a token using its rich text attributes
+///
+/// In `SoftHyphenation` mode, soft hyphens are removed before shaping. If `displayed_soft_hyphen` identifies one of
+/// them (as an absolute rope cell offset), that character is replaced with a visible hyphen instead. `text_offset` is
+/// the absolute rope cell offset of the start of `text`.
+///
+pub(super) fn layout_token_for_attribute(
+    font:                   &LoadedFont,
+    attr:                   &RichTextAttribute,
+    text:                   &str,
+    text_offset:            usize,
+    em_size:                f32,
+    displayed_soft_hyphen:  Option<usize>,
+) -> Arc<ShapedToken> {
+    if attr.word_wrapping != WordWrapping::SoftHyphenation || !text.contains(SOFT_HYPHEN) {
+        return layout_token(font, text, em_size);
+    }
+
+    let mut visible_text = String::with_capacity(text.len());
+    for (offset, ch) in text.char_indices() {
+        if ch == SOFT_HYPHEN {
+            if displayed_soft_hyphen == Some(text_offset + offset) {
+                visible_text.push('-');
+            }
+        } else {
+            visible_text.push(ch);
+        }
+    }
+
+    layout_token(font, &visible_text, em_size)
 }
 
 ///

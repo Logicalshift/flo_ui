@@ -230,6 +230,43 @@ fn test_measure_midword_wrapped_lines() {
 }
 
 #[test]
+fn test_measure_soft_hyphenation() {
+    let text = "hy\u{00ad}phen";
+    let soft_start = 2;
+    let soft_end = 4;
+    let max_width = lato_text_width("hy-", 18.0).max(lato_text_width("phen", 18.0)) + 1.0;
+    let mut cache = test_layout_cache();
+    let rope = wrapping_rope(text, WordWrapping::SoftHyphenation);
+    cache.layout(&rope, max_width, 18.0);
+    assert_eq!(cache.lines.len(), 2);
+
+    // The caret before the soft hyphen precedes the displayed hyphen; the caret after it is on the next line
+    let before = measure(&cache, soft_start..soft_start);
+    let after = measure(&cache, soft_end..soft_end);
+    assert_near(before[0].bounds().origin().0 as f32, 10.0 + lato_text_width("hy", 18.0));
+    assert_near(after[0].bounds().origin().0 as f32, 10.0);
+    assert_near(after[0].baseline_y(), 100.0 + absolute_baselines(&cache)[1]);
+
+    // Selecting the first line includes the displayed hyphen, and selecting the whole rope measures both fragments
+    let first_line = measure(&cache, 0..soft_end);
+    assert_eq!(first_line.len(), 1);
+    assert_near(first_line[0].bounds().size().0 as f32, cache.lines[0].content_width);
+
+    let whole = measure(&cache, 0..rope.len());
+    assert_eq!(whole.len(), 2);
+    for (measurement, line) in whole.iter().zip(&cache.lines) {
+        assert_near(measurement.bounds().size().0 as f32, line.content_width);
+    }
+
+    // When the soft hyphen is not used, carets on either side have the same horizontal position
+    let mut invisible = test_layout_cache();
+    invisible.layout(&rope, 1000.0, 18.0);
+    let before = measure(&invisible, soft_start..soft_start);
+    let after = measure(&invisible, soft_end..soft_end);
+    assert_near(before[0].bounds().origin().0 as f32, after[0].bounds().origin().0 as f32);
+}
+
+#[test]
 fn test_measure_empty_rope_and_trailing_newline() {
     let mut empty = test_layout_cache();
     empty.layout(&RichText::new(), 1000.0, 18.0);
