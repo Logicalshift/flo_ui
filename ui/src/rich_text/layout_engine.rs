@@ -194,10 +194,9 @@ fn layout_text_run(
                 // The newline is part of the current line (it's what terminates it)
                 line.extend_cell_range(cell_range);
 
-                // Finish this line and start a new one (the next line's top is one line height below this one)
-                let next_offset = -line.height(em_size);
+                // Finish this line and start a new one
                 lines.push(line.finish(max_width, em_size));
-                line.reset(next_offset);
+                line.reset();
             },
 
             TextTokenKind::Space | TextTokenKind::Word => {
@@ -207,9 +206,8 @@ fn layout_text_run(
 
                 // Wrap to a new line if the token doesn't fit on the current one
                 if line.has_content && line.x_pos + width > max_width {
-                    let next_offset = -line.height(em_size);
                     lines.push(line.finish(max_width, em_size));
-                    line.reset(next_offset);
+                    line.reset();
 
                     // Don't start a line with whitespace: drop the space that caused the wrap
                     if kind == TextTokenKind::Space {

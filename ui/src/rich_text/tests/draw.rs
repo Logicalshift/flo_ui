@@ -1,7 +1,6 @@
 use super::helpers::*;
 
 use crate::messages::{RichText, UiPoint, UiRect, UiSize};
-use crate::rich_text::RichTextLayoutCache;
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};
@@ -14,19 +13,6 @@ fn multiline_rope(lines: &[&str]) -> RichText {
     let mut rope = test_rope(&text);
     rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
     rope
-}
-
-///
-/// Computes line tops independently of `RichTextLayoutLine::top()` by following the same `y_offset` chain
-/// that an unclipped draw uses
-///
-fn line_tops_from_offsets(cache: &RichTextLayoutCache) -> Vec<f32> {
-    let mut top = 0.0;
-
-    cache.lines.iter().map(|line| {
-        top += line.y_offset;
-        top
-    }).collect()
 }
 
 ///
@@ -48,7 +34,7 @@ fn test_draw_region_culls_using_actual_line_bounds() {
 
     // Use the actual top of the third line, not `line.top()`: the latter is what the clipping implementation
     // uses internally, so using it here would make this test unable to detect a top/bottom mix-up.
-    let tops = line_tops_from_offsets(&cache);
+    let tops = line_tops_from_heights(&cache);
     let target = 2;
     // (UiRect's origin is its bottom edge, so the region starts at the line's bottom and extends up to its top)
     let height = cache.lines[target].height;
@@ -82,8 +68,8 @@ fn test_draw_region_preserves_positions_when_start_line_is_not_zero() {
     assert_eq!(cache.lines.len(), 5);
 
     // Target the last line so that clipping has to start after the first couple of lines. The region uses the
-    // actual line top obtained from the y_offset chain, independently of the clipping implementation.
-    let tops = line_tops_from_offsets(&cache);
+    // actual line top obtained by accumulating heights, independently of the clipping implementation.
+    let tops = line_tops_from_heights(&cache);
     let target = 4;
     let height = cache.lines[target].height;
     let region = UiRect::new(

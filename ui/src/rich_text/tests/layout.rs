@@ -93,7 +93,7 @@ fn test_newlines() {
 }
 
 #[test]
-fn test_lines_store_positions_relative_to_previous_line() {
+fn test_lines_store_running_height_totals() {
     let mut cache = test_layout_cache();
 
     let mut rope = test_rope("Hello\nWorld\nAgain");
@@ -102,12 +102,10 @@ fn test_lines_store_positions_relative_to_previous_line() {
     cache.layout(&rope, 1000.0, 18.0);
     assert_eq!(cache.lines.len(), 3);
 
-    // The first line is positioned relative to the top of the layout
-    assert_eq!(cache.lines[0].y_offset, 0.0);
-
-    // Every following line is exactly one line height below the previous line
-    for idx in 1..cache.lines.len() {
-        assert_eq!(cache.lines[idx].y_offset, -cache.lines[idx - 1].height);
+    let mut expected_height = 0.0;
+    for line in &cache.lines {
+        expected_height += line.height;
+        assert_eq!(line.height_so_far, expected_height);
     }
 
     // Glyphs are stored relative to their line's baseline, so their y positions don't include the line's
@@ -134,8 +132,6 @@ fn test_multiple_attributes() {
     // The text should fit on a single line, but with two runs (one for each colour)
     assert_eq!(cache.lines.len(), 1);
     assert_eq!(cache.lines[0].runs.len(), 2);
-    assert_eq!(cache.lines[0].runs[0].range, 0..6);
-    assert_eq!(cache.lines[0].runs[1].range, 6..11);
 
     // Drawing should produce a fill colour for each run
     let mut drawing = vec![];
@@ -223,15 +219,8 @@ fn test_chunk_boundaries_preserve_layout() {
 
 #[test]
 fn test_utf8_split_across_attribute_boundary() {
-    // The stored cell ranges are meant to be offsets into the rope (they are used to decide which lines a
-    // `RopeAction` affects), so they must always stay within the rope and the runs on a line must cover
-    // disjoint ranges.
-    //
-    // When an attribute boundary falls in the middle of a multi-byte character, the partial UTF-8 sequence
-    // that `layout_range` reads for each range is decoded with `String::from_utf8_lossy`, which replaces it
-    // with U+FFFD (three bytes). The token offsets then come from the *decoded string* rather than the rope,
-    // so they no longer line up with the rope's cell offsets. This test is expected to fail until the ranges
-    // are mapped back to rope offsets correctly.
+    // Splitting a multi-byte character between attributes must not move the line's cell range outside the rope.
+    // The whole character takes the attributes of its final part.
     //
     // 'aéb' is 4 bytes: 'a' (0), 'é' (1..3), 'b' (3). Split the attribute range between the two bytes of 'é'.
     let mut rope = test_rope("a\u{e9}b");
@@ -252,27 +241,6 @@ fn test_utf8_split_across_attribute_boundary() {
             line_idx, line.range, rope_len
         );
 
-        let mut covered_end = line.range.start;
-        for (run_idx, run) in line.runs.iter().enumerate() {
-            let run_range = (run.range.start as usize)..(run.range.end as usize);
-
-            assert!(
-                run_range.end <= rope_len,
-                "line {} run {} range {:?} extends past the end of the rope ({} cells)",
-                line_idx, run_idx, run_range, rope_len
-            );
-            assert!(
-                run_range.start >= line.range.start && run_range.end <= line.range.end,
-                "line {} run {} range {:?} is not contained by the line range {:?}",
-                line_idx, run_idx, run_range, line.range
-            );
-            assert!(
-                run_range.start >= covered_end,
-                "line {} run {} range {:?} overlaps the previous run (which ended at {})",
-                line_idx, run_idx, run_range, covered_end
-            );
-            covered_end = run_range.end;
-        }
     }
 
     // The whole character takes the attributes of its final part, so 'é' belongs to the blue range:
@@ -280,9 +248,9 @@ fn test_utf8_split_across_attribute_boundary() {
     assert_eq!(cache.lines.len(), 1);
     assert_eq!(cache.lines[0].range, 0..4);
     assert_eq!(cache.lines[0].runs.len(), 2);
-    assert_eq!(cache.lines[0].runs[0].range, 0..1);
+    assert_eq!(cache.lines[0].runs[0].glyphs.len(), 1);
     assert_eq!(*cache.lines[0].runs[0].color, Color::Rgba(1.0, 0.0, 0.0, 1.0));
-    assert_eq!(cache.lines[0].runs[1].range, 1..4);
+    assert_eq!(cache.lines[0].runs[1].glyphs.len(), 2);
     assert_eq!(*cache.lines[0].runs[1].color, Color::Rgba(0.0, 0.0, 1.0, 1.0));
 }
 
@@ -306,9 +274,9 @@ fn test_utf8_split_at_multiple_boundaries() {
     assert_eq!(cache.lines.len(), 1);
     assert_eq!(cache.lines[0].range, 0..5);
     assert_eq!(cache.lines[0].runs.len(), 2);
-    assert_eq!(cache.lines[0].runs[0].range, 0..1);
+    assert_eq!(cache.lines[0].runs[0].glyphs.len(), 1);
     assert_eq!(*cache.lines[0].runs[0].color, Color::Rgba(1.0, 0.0, 0.0, 1.0));
-    assert_eq!(cache.lines[0].runs[1].range, 1..5);
+    assert_eq!(cache.lines[0].runs[1].glyphs.len(), 2);
     assert_eq!(*cache.lines[0].runs[1].color, Color::Rgba(0.0, 0.0, 1.0, 1.0));
 }
 

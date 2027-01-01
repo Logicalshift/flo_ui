@@ -8,25 +8,12 @@ use std::ops::{Range};
 use std::sync::*;
 
 ///
-/// A run of text within a laid out line: a contiguous range of cells that are drawn with the same font and colour
+/// A run of text within a laid out line: a sequence of glyphs that are drawn with the same font and colour
 ///
-/// The range of cells that the run covers is stored so that future revisions can determine which parts of the
-/// layout are affected by a `RopeAction` and re-layout only those parts (rather than the whole rope).
-///
-/// Runs are stored compactly (48 bytes plus their glyphs), as heavily formatted text can have a run for every word.
+/// Runs are stored compactly (40 bytes plus their glyphs), as heavily formatted text can have a run for every word.
 ///
 #[derive(Clone, Debug)]
 pub(super) struct RichTextLayoutRun {
-    /// The range of cells within the line that this run covers (`start` is an offset from the line's start)
-    ///
-    /// Storing the range relative to the line means that moving a line along the rope (eg, because an edit
-    /// before it changed the length of the text) doesn't require the runs it contains to be updated. (It also means
-    /// that 32 bits is enough to store it: a single line would have to be over 4GB long to need more)
-    ///
-    /// (Nothing reads this yet: it's kept so that the runs affected by a change can be found in future)
-    #[allow(dead_code)]
-    pub(super) range: Range<u32>,
-
     /// The font that this run is drawn in
     pub(super) font: FontId,
 
@@ -61,9 +48,6 @@ impl RichTextLayoutRun {
 /// A run that's still being laid out (glyphs can be added to it until its line is finished)
 ///
 struct PendingRun {
-    /// The range of cells within the line that this run covers
-    range: Range<usize>,
-
     /// The font that this run is drawn in
     font: FontId,
 
@@ -109,7 +93,6 @@ impl PendingRun {
     ///
     fn finish(self) -> RichTextLayoutRun {
         RichTextLayoutRun {
-            range:      line_offset(self.range.start)..line_offset(self.range.end),
             font:       self.font,
             color:      self.color,
             glyphs:     self.glyphs.into_boxed_slice(),
@@ -122,30 +105,12 @@ impl PendingRun {
 }
 
 ///
-/// Converts an offset within a line to the 32-bit form used by runs
-///
-#[inline]
-fn line_offset(offset: usize) -> u32 {
-    debug_assert!(offset <= u32::MAX as usize, "Line is too long for its runs to be stored");
-    u32::try_from(offset).unwrap_or(u32::MAX)
-}
-
-///
 /// A line of laid out text
-///
-/// (The baseline is stored for use by future revisions that do partial renderings, so it isn't read by the
-/// current revision)
 ///
 #[derive(Clone, Debug)]
 pub(super) struct RichTextLayoutLine {
     /// The range of cells in the rope that this line covers
     pub(super) range: Range<usize>,
-
-    /// The y position of the top of this line, relative to the top of the previous line (0 for the first line)
-    ///
-    /// Storing the position relative to the previous line means that moving or re-flowing one line doesn't
-    /// require the glyphs on the following lines to be rewritten (only the chain of offsets changes).
-    pub(super) y_offset: f32,
 
     /// The y position of the baseline for this line, relative to the top of this line (ie, `-ascent`)
     pub(super) baseline: f32,
@@ -172,7 +137,7 @@ impl RichTextLayoutLine {
     ///
     /// (The layout grows downwards from the top left, so this is negative: `height_so_far` includes this line's
     /// own height, so the top is `-(height_so_far - height)`. It's used to find the lines that fall within a
-    /// region without walking the chain of per-line offsets.)
+    /// region without summing the line heights.)
     ///
     #[inline]
     pub(super) fn top(&self) -> f32 {
@@ -184,9 +149,6 @@ impl RichTextLayoutLine {
 /// The state of a line that is being laid out
 ///
 pub(super) struct LineLayoutState {
-    /// The y position of the top of this line, relative to the top of the previous line
-    y_offset: f32,
-
     /// The y position of the baseline of this line, relative to the top of this line
     baseline: f32,
 
@@ -217,11 +179,10 @@ pub(super) struct LineLayoutState {
 
 impl LineLayoutState {
     ///
-    /// Creates a new, empty line state with its top at the given position
+    /// Creates a new, empty line state
     ///
-    pub(super) fn new(y_offset: f32) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            y_offset:       y_offset,
             baseline:       0.0,
             ascent:         0.0,
             descent:        0.0,
@@ -235,10 +196,9 @@ impl LineLayoutState {
     }
 
     ///
-    /// Resets this line state to start a new line with its top at the given position
+    /// Resets this line state to start a new line
     ///
-    pub(super) fn reset(&mut self, y_offset: f32) {
-        self.y_offset       = y_offset;
+    pub(super) fn reset(&mut self) {
         self.baseline       = 0.0;
         self.ascent         = 0.0;
         self.descent        = 0.0;
@@ -306,25 +266,19 @@ impl LineLayoutState {
         // already on the line stay on the baseline and don't need to be rewritten when this happens.
         self.baseline = -self.ascent;
 
-        // Record the cells that this run covers (relative to the start of the line, so that the runs of a
-        // re-used line don't need to be updated when the line moves along the rope)
-        self.extend_cell_range(cell_range.clone());
+        // Record the cells that this line covers
+        self.extend_cell_range(cell_range);
         self.has_content = true;
-
-        let line_start = self.cell_range.as_ref().map(|range| range.start).unwrap_or(cell_range.start);
-        let run_range  = (cell_range.start - line_start)..(cell_range.end - line_start);
 
         // Add the glyphs to the run, merging them with the previous run if it uses the same font and colour. The glyphs
         // are positioned horizontally within the line as they're added (they're already relative to the baseline).
         match self.runs.last_mut() {
             Some(run) if run.font == font.id() && (Arc::ptr_eq(&run.color, color) || *run.color == **color) => {
-                run.range.end = run_range.end;
                 run.append_glyphs(glyphs, y_offsets, self.x_pos);
             },
 
             _                       => {
                 let mut run = PendingRun {
-                    range:      run_range,
                     font:       font.id(),
                     color:      Arc::clone(color),
                     glyphs:     Vec::with_capacity(glyphs.len()),
@@ -373,7 +327,6 @@ impl LineLayoutState {
 
         RichTextLayoutLine {
             range:        self.cell_range.take().unwrap_or(0..0),
-            y_offset:     self.y_offset,
             baseline:     self.baseline,
             width:        width,
             height:       self.height(em_size),

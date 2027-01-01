@@ -18,10 +18,9 @@ use std::sync::*;
 /// needing to recalculate the entire layout every time, and also providing the drawing instructions for the
 /// laid out text.
 ///
-/// The layout is stored as a list of lines, and each line is stored as a list of runs of glyphs (each run covering
-/// a range of cells in the rope and sharing the same font and colour). Storing the cell ranges alongside the glyphs
-/// means that when `RopeAction`s arrive in a future revision, the lines and runs that are affected by a change can
-/// be identified and re-laid out without recalculating the whole rope.
+/// The layout is stored as a list of lines, and each line is stored as a list of runs of glyphs sharing the same
+/// font and colour. The cell range stored for each line means that when `RopeAction`s arrive, the lines affected by
+/// a change can be identified and re-laid out without recalculating the whole rope.
 ///
 pub struct RichTextLayoutCache {
     /// The fonts used by this layout
@@ -94,7 +93,7 @@ impl RichTextLayoutCache {
         let mut lines: Vec<RichTextLayoutLine>  = vec![];
 
         // The state of the line that is currently being built
-        let mut line                            = LineLayoutState::new(0.0);
+        let mut line                            = LineLayoutState::new();
 
         // Lay out the text in the rope
         let mut layout_claims = vec![];
@@ -288,9 +287,7 @@ impl RichTextLayoutCache {
         let mut old_suffix: Vec<RichTextLayoutLine> = self.lines.split_off(start_line);
         let old_suffix_width = old_suffix.iter().map(|line| line.width).fold(0.0, f32::max);
 
-        // The first affected line is positioned relative to the last line that was kept
-        let start_offset    = self.lines.last().map(|line| -line.height).unwrap_or(0.0);
-        let mut line        = LineLayoutState::new(start_offset);
+        let mut line        = LineLayoutState::new();
 
         // Re-lay out the affected part of the rope, stopping early if we reach a point where the old layout can
         // be re-used
@@ -314,14 +311,9 @@ impl RichTextLayoutCache {
             // Drop the old lines that the re-layout superseded, keeping the rest to re-use
             old_suffix.drain(..reuse_index);
 
-            // The first re-used line is positioned relative to the last line that was laid out
-            if let Some(first) = old_suffix.first_mut() {
-                first.y_offset = self.lines.last().map(|line| -line.height).unwrap_or(0.0);
-            }
-
-            // Append the re-used lines in place (moving them rather than building a second vector). The runs on
-            // a line are stored relative to the line, so only the line's own cell range needs shifting, which is
-            // folded into the size recalculation below.
+            // Append the re-used lines in place (moving them rather than building a second vector). The glyphs are
+            // stored relative to their line, so only the line's own cell range needs shifting, which is folded into
+            // the size recalculation below.
             reused_start = self.lines.len();
             self.lines.append(&mut old_suffix);
         } else {
@@ -490,21 +482,12 @@ impl RichTextLayoutCache {
             0
         };
 
-        // The lines store their position relative to the previous line, and their glyphs relative to their own
-        // baseline, so walk them while keeping track of the absolute position of each line. `line_top` is the top
-        // of the current line in the layout's own coordinates (it is 0 for the first line and decreases as the
-        // layout grows downwards).
-        //
-        // When drawing starts part way through the layout, the walk starts from the top of the first drawn line.
-        // Each line's `y_offset` is the negated height of the line before it, so the top of a line is exactly
-        // `-height_so_far` of the previous line: this is the same sum (accumulated in the same order) that walking
-        // the `y_offset` chain from the start would produce, so clipping doesn't move any glyphs.
-        let mut line_top = if start_line == 0 { 0.0 } else { -self.lines[start_line - 1].height_so_far };
-
-        for (idx, line) in self.lines[start_line..].iter().enumerate() {
-            if idx > 0 {
-                line_top += line.y_offset;
-            }
+        // Glyphs are stored relative to their line's baseline. A line's top is the negated running height of the
+        // previous line (or 0 for the first line), so it can be recovered directly from the height totals. This is
+        // the same accumulation order used by `recalc_size_from()`, so clipping doesn't move any glyphs.
+        for line_idx in start_line..self.lines.len() {
+            let line      = &self.lines[line_idx];
+            let line_top  = if line_idx == 0 { 0.0 } else { -self.lines[line_idx - 1].height_so_far };
 
             // Once a line is entirely below the region, every following line is too (the layout grows
             // downwards), so there's no point drawing the rest of the layout

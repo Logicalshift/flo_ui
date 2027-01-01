@@ -41,8 +41,8 @@ fn drawn_glyphs(drawing: &[Draw]) -> Vec<GlyphPosition> {
 #[test]
 fn test_layout_storage_is_compact() {
     assert_eq!(std::mem::size_of::<RunGlyph>(), 8);
-    assert_eq!(std::mem::size_of::<RichTextLayoutRun>(), 48);
-    assert_eq!(std::mem::size_of::<RichTextLayoutLine>(), 56);
+    assert_eq!(std::mem::size_of::<RichTextLayoutRun>(), 40);
+    assert_eq!(std::mem::size_of::<RichTextLayoutLine>(), 48);
 }
 
 #[test]
@@ -78,7 +78,6 @@ fn test_equal_colours_from_different_attributes_share_a_run() {
     cache.layout(&rope, 1000.0, 18.0);
 
     assert_eq!(cache.lines[0].runs.len(), 1);
-    assert_eq!(cache.lines[0].runs[0].range, 0..11);
 }
 
 #[test]
@@ -122,7 +121,7 @@ fn test_runs_without_vertical_offsets_dont_store_them() {
 fn test_vertical_offsets_are_kept_when_runs_merge() {
     let font     = lato_font();
     let color    = Arc::new(Color::Rgba(0.0, 0.0, 0.0, 1.0));
-    let mut line = LineLayoutState::new(0.0);
+    let mut line = LineLayoutState::new();
 
     let glyph = |id: u16, x: f32| RunGlyph { x, id };
 

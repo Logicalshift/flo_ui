@@ -42,8 +42,6 @@ fn test_apply_action_set_attributes() {
     // The text should now be drawn in two runs (one for each colour)
     assert_eq!(cache.lines.len(), 1);
     assert_eq!(cache.lines[0].runs.len(), 2);
-    assert_eq!(cache.lines[0].runs[0].range, 0..6);
-    assert_eq!(cache.lines[0].runs[1].range, 6..11);
 }
 
 #[test]
@@ -79,13 +77,11 @@ fn test_apply_action_matches_full_relayout() {
 
         for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
             assert_eq!(incremental.range, full.range, "action: {:?}", action);
-            assert_eq!(incremental.y_offset, full.y_offset, "action: {:?}", action);
             assert_eq!(incremental.width, full.width, "action: {:?}", action);
             assert_eq!(incremental.height, full.height, "action: {:?}", action);
             assert_eq!(incremental.runs.len(), full.runs.len(), "action: {:?}", action);
 
             for (incremental_run, full_run) in incremental.runs.iter().zip(full.runs.iter()) {
-                assert_eq!(incremental_run.range, full_run.range, "action: {:?}", action);
                 assert_eq!(incremental_run.font, full_run.font, "action: {:?}", action);
                 assert_eq!(incremental_run.color, full_run.color, "action: {:?}", action);
                 assert_eq!(incremental_run.glyphs, full_run.glyphs, "action: {:?}", action);
@@ -130,13 +126,11 @@ fn test_apply_action_matches_full_relayout_multiline() {
 
         for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
             assert_eq!(incremental.range, full.range, "action: {:?}", action);
-            assert_eq!(incremental.y_offset, full.y_offset, "action: {:?}", action);
             assert_eq!(incremental.width, full.width, "action: {:?}", action);
             assert_eq!(incremental.height, full.height, "action: {:?}", action);
             assert_eq!(incremental.runs.len(), full.runs.len(), "action: {:?}", action);
 
             for (incremental_run, full_run) in incremental.runs.iter().zip(full.runs.iter()) {
-                assert_eq!(incremental_run.range, full_run.range, "action: {:?}", action);
                 assert_eq!(incremental_run.font, full_run.font, "action: {:?}", action);
                 assert_eq!(incremental_run.color, full_run.color, "action: {:?}", action);
                 assert_eq!(incremental_run.glyphs, full_run.glyphs, "action: {:?}", action);
@@ -220,13 +214,11 @@ fn test_apply_action_random_matches_full_relayout() {
 
         for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
             assert_eq!(incremental.range, expected.range, "{}", context);
-            assert_eq!(incremental.y_offset, expected.y_offset, "{}", context);
             assert_eq!(incremental.width, expected.width, "{}", context);
             assert_eq!(incremental.height, expected.height, "{}", context);
             assert_eq!(incremental.runs.len(), expected.runs.len(), "{}", context);
 
             for (incremental_run, expected_run) in incremental.runs.iter().zip(expected.runs.iter()) {
-                assert_eq!(incremental_run.range, expected_run.range, "{}", context);
                 assert_eq!(incremental_run.font, expected_run.font, "{}", context);
                 assert_eq!(incremental_run.color, expected_run.color, "{}", context);
                 assert_eq!(incremental_run.glyphs, expected_run.glyphs, "{}", context);
@@ -268,7 +260,6 @@ fn test_apply_action_reuses_unchanged_suffix() {
     assert_eq!(cache.lines.len(), full.lines.len());
     for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
         assert_eq!(incremental.range, expected.range);
-        assert_eq!(incremental.y_offset, expected.y_offset);
         assert_eq!(incremental.width, expected.width);
         assert_eq!(incremental.height, expected.height);
     }
@@ -336,7 +327,6 @@ fn test_apply_action_reuses_suffix_when_length_changes() {
     assert_eq!(cache.lines.len(), full.lines.len());
     for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
         assert_eq!(incremental.range, expected.range);
-        assert_eq!(incremental.y_offset, expected.y_offset);
         assert_eq!(incremental.width, expected.width);
         assert_eq!(incremental.height, expected.height);
     }
@@ -362,7 +352,6 @@ fn test_apply_action_preserves_unaffected_lines() {
 
     // The first line should be untouched (same cells, metrics and glyphs)
     assert_eq!(cache.lines[0].range, first_line_before.range);
-    assert_eq!(cache.lines[0].y_offset, first_line_before.y_offset);
     assert_eq!(cache.lines[0].width, first_line_before.width);
     assert_eq!(cache.lines[0].height, first_line_before.height);
     assert_eq!(cache.lines[0].runs.len(), first_line_before.runs.len());
@@ -416,7 +405,6 @@ fn test_apply_action_before_first_rendered_cell() {
     let mut cache = test_layout_cache();
     cache.layout(&suffix, 1000.0, 18.0);
     cache.lines[0].range          = 2..3;
-    cache.lines[0].runs[0].range  = 0..1;
     cache.rope                    = rope.clone();
 
     // Give the previously skipped cells a bundled font, so that they should now be included in the layout
@@ -432,14 +420,12 @@ fn test_apply_action_before_first_rendered_cell() {
     assert_eq!(incremental_lines.len(), cache.lines.len());
     for (incremental, full) in incremental_lines.iter().zip(cache.lines.iter()) {
         assert_eq!(incremental.range, full.range);
-        assert_eq!(incremental.y_offset, full.y_offset);
         assert_eq!(incremental.baseline, full.baseline);
         assert_eq!(incremental.width, full.width);
         assert_eq!(incremental.height, full.height);
         assert_eq!(incremental.runs.len(), full.runs.len());
 
         for (incremental_run, full_run) in incremental.runs.iter().zip(full.runs.iter()) {
-            assert_eq!(incremental_run.range, full_run.range);
             assert_eq!(incremental_run.font, full_run.font);
             assert_eq!(incremental_run.color, full_run.color);
             assert_eq!(incremental_run.glyphs, full_run.glyphs);
@@ -466,7 +452,6 @@ fn test_apply_action_before_first_rendered_cell_with_trailing_newline() {
     assert_eq!(cache.lines[1].range, 0..0);
 
     cache.lines[0].range          = 2..4;
-    cache.lines[0].runs[0].range  = 0..1;
     cache.rope                    = rope.clone();
 
     // The trailing empty line must not prevent the skipped prefix from being re-laid out
@@ -475,8 +460,6 @@ fn test_apply_action_before_first_rendered_cell_with_trailing_newline() {
     assert_eq!(cache.lines.len(), 2);
     assert_eq!(cache.lines[0].range, 0..4);
     assert_eq!(cache.lines[0].runs.len(), 2);
-    assert_eq!(cache.lines[0].runs[0].range, 0..2);
-    assert_eq!(cache.lines[0].runs[1].range, 2..3);
     assert_eq!(cache.lines[1].range, 0..0);
 }
 #[test]
@@ -563,7 +546,6 @@ fn test_apply_action_batch_reuses_unchanged_suffix() {
     assert_eq!(cache.size(), full.size());
     for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
         assert_eq!(incremental.range, expected.range);
-        assert_eq!(incremental.y_offset, expected.y_offset);
         assert_eq!(incremental.width, expected.width);
         assert_eq!(incremental.height, expected.height);
     }
@@ -643,30 +625,9 @@ fn test_apply_action_random_batch_matches_full_relayout() {
 }
 
 #[test]
-fn test_runs_store_ranges_relative_to_their_line() {
-    // Runs are stored relative to the start of their line, so a run on a line that doesn't start at 0 still has
-    // a range that starts at 0. This is what lets a re-used line move along the rope without its runs being
-    // rewritten.
-    let mut cache = test_layout_cache();
-
-    let mut rope = test_rope("AAA\nBBB");
-    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
-
-    cache.layout(&rope, 1000.0, 18.0);
-
-    assert_eq!(cache.lines.len(), 2);
-    assert_eq!(cache.lines[1].range, 4..7);
-    assert_eq!(cache.lines[1].runs[0].range, 0..3);
-
-    // The absolute range of the run is recovered from the line's position
-    let run = &cache.lines[1].runs[0];
-    assert_eq!((cache.lines[1].range.start + run.range.start as usize)..(cache.lines[1].range.start + run.range.end as usize), 4..7);
-}
-
-#[test]
-fn test_length_change_leaves_reused_tail_runs_untouched() {
-    // Inserting cells before a re-used line shifts that line's own range, but the runs on it are stored relative
-    // to the line, so they must be left exactly as they were (and still describe the correct absolute cells)
+fn test_length_change_leaves_reused_tail_glyphs_untouched() {
+    // Inserting cells before a re-used line shifts that line's own range, but its glyphs are stored relative to
+    // the line and must be left untouched.
     let mut cache = test_layout_cache();
 
     let mut rope = test_rope("AAA\nBBB\nCCC");
@@ -676,21 +637,22 @@ fn test_length_change_leaves_reused_tail_runs_untouched() {
     assert_eq!(cache.lines.len(), 3);
     assert_eq!(cache.lines[2].range, 8..11);
 
-    let run_range_before = cache.lines[2].runs[0].range.clone();
-    assert_eq!(run_range_before, 0..3);
+    let sentinel = 0xbeef_u16;
+    cache.lines[2].runs[0].glyphs[0].id = sentinel;
 
     // Insert a cell at the end of the first line: the last line is re-used and shifts by one cell
     let action = RopeAction::Replace(3..3, b"Z".to_vec());
     cache.apply_action(std::iter::once(action.clone()));
 
     assert_eq!(cache.lines[2].range, 9..12);
-    assert_eq!(cache.lines[2].runs[0].range, run_range_before);
+    assert_eq!(cache.lines[2].runs[0].glyphs[0].id, sentinel);
 
     // It must still match a full re-layout
     rope.edit(action);
 
     let mut full = test_layout_cache();
     full.layout(&rope, 1000.0, 18.0);
+    full.lines[2].runs[0].glyphs[0].id = sentinel;
 
     assert_layouts_match(&cache, &full, "length change + reused tail");
 }

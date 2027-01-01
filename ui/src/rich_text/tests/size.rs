@@ -152,7 +152,6 @@ fn test_size_after_appending_after_trailing_newline() {
 
     for (incremental, expected) in cache.lines.iter().zip(full.lines.iter()) {
         assert_eq!(incremental.range, expected.range);
-        assert_eq!(incremental.y_offset, expected.y_offset);
         assert_eq!(incremental.width, expected.width);
         assert_eq!(incremental.height, expected.height);
         assert_eq!(incremental.height_so_far, expected.height_so_far);

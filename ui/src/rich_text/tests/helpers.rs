@@ -52,14 +52,30 @@ pub(super) fn aligned_rope(text: &str, alignment: TextAlignment) -> RichText {
 }
 
 ///
-/// Computes the absolute baseline of each line (lines store their positions relative to the previous line)
+/// Computes line tops independently of the layout's running height totals by accumulating the line heights
+///
+pub(super) fn line_tops_from_heights(cache: &RichTextLayoutCache) -> Vec<f32> {
+    let mut tops = Vec::with_capacity(cache.lines.len());
+    let mut top  = 0.0;
+
+    for index in 0..cache.lines.len() {
+        if index > 0 {
+            top -= cache.lines[index - 1].height;
+        }
+        tops.push(top);
+    }
+
+    tops
+}
+
+///
+/// Computes the absolute baseline of each line
 ///
 pub(super) fn absolute_baselines(cache: &RichTextLayoutCache) -> Vec<f32> {
-    let mut top = 0.0;
-    cache.lines.iter().map(|line| {
-        top += line.y_offset;
-        top + line.baseline
-    }).collect()
+    line_tops_from_heights(cache).into_iter()
+        .zip(cache.lines.iter())
+        .map(|(top, line)| top + line.baseline)
+        .collect()
 }
 
 ///
@@ -73,9 +89,7 @@ pub(super) fn glyph_origin_bounds(cache: &RichTextLayoutCache) -> (f32, f32, f32
 
     // Glyphs are stored relative to their line's baseline, so accumulate the line positions to get the
     // absolute position of each glyph
-    let mut top = 0.0;
-    for line in &cache.lines {
-        top += line.y_offset;
+    for (line, top) in cache.lines.iter().zip(line_tops_from_heights(cache)) {
         let baseline = top + line.baseline;
 
         for run in &line.runs {
@@ -111,7 +125,6 @@ pub(super) fn assert_layouts_match(actual: &RichTextLayoutCache, expected: &Rich
 
     for (actual, expected) in actual.lines.iter().zip(expected.lines.iter()) {
         assert_eq!(actual.range, expected.range, "{}", context);
-        assert_eq!(actual.y_offset, expected.y_offset, "{}", context);
         assert_eq!(actual.baseline, expected.baseline, "{}", context);
         assert_eq!(actual.width, expected.width, "{}", context);
         assert_eq!(actual.height, expected.height, "{}", context);
@@ -119,10 +132,10 @@ pub(super) fn assert_layouts_match(actual: &RichTextLayoutCache, expected: &Rich
         assert_eq!(actual.runs.len(), expected.runs.len(), "{}", context);
 
         for (actual_run, expected_run) in actual.runs.iter().zip(expected.runs.iter()) {
-            assert_eq!(actual_run.range, expected_run.range, "{}", context);
             assert_eq!(actual_run.font, expected_run.font, "{}", context);
             assert_eq!(actual_run.color, expected_run.color, "{}", context);
             assert_eq!(actual_run.glyphs, expected_run.glyphs, "{}", context);
+            assert_eq!(actual_run.y_offsets, expected_run.y_offsets, "{}", context);
         }
     }
 }
