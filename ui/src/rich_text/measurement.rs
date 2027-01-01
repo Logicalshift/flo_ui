@@ -7,6 +7,7 @@ use super::text_tokenizer::*;
 use flo_rope::{Rope};
 use flo_ui_messages::prelude::*;
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 ///
@@ -174,6 +175,229 @@ pub(super) fn measure(
     }
 
     result
+}
+
+/// The amount by which the layout bounds are expanded for hit-testing
+const FIND_AT_POSITION_GUTTER: f32 = 64.0;
+
+///
+/// Finds the character boundary at a position in a laid out rope
+///
+/// The horizontal positions are obtained from `measure()` itself, so hit-testing and caret placement use exactly
+/// the same token boundaries and shaping. A binary search over the character boundaries avoids generating every
+/// prefix of every token (which would be quadratic for a long word).
+///
+pub(super) fn find_at_position(
+    cache:      &RichTextLayoutCache,
+    origin:     (f32, f32),
+    position:   (f32, f32),
+) -> Option<usize> {
+    let local_x = position.0 - origin.0;
+    let y       = position.1 - origin.1;
+    let size    = cache.size();
+    let width   = size.0 as f32;
+    let height  = size.1 as f32;
+
+    if !local_x.is_finite() || !y.is_finite() {
+        return None;
+    }
+
+    // The gutter surrounds the overall layout bounds, rather than being applied independently to each line
+    if local_x < -FIND_AT_POSITION_GUTTER || local_x > width + FIND_AT_POSITION_GUTTER
+        || y < -height - FIND_AT_POSITION_GUTTER || y > FIND_AT_POSITION_GUTTER
+    {
+        return None;
+    }
+
+    // An empty layout has zero-sized bounds, but its gutter still represents character 0
+    if cache.lines.is_empty() {
+        return Some(0);
+    }
+
+    // Lines are contiguous and grow downwards. The first line whose running height is greater than -y contains
+    // the point; at a shared edge this selects the line below. Points in the vertical gutter use the nearest line.
+    let line_idx = cache.lines.partition_point(|line| line.height_so_far <= -y)
+        .min(cache.lines.len() - 1);
+
+    find_in_line(cache, line_idx, position.0, origin.0)
+}
+
+///
+/// Finds the character boundary at an absolute x coordinate on a particular line
+///
+fn find_in_line(cache: &RichTextLayoutCache, line_idx: usize, x: f32, origin_x: f32) -> Option<usize> {
+    let line          = &cache.lines[line_idx];
+    let line_range    = line_cell_range(cache, line_idx);
+    let first_offset  = line_range.start;
+    let next_offset   = if line_idx + 1 < cache.lines.len() {
+        line_cell_range(cache, line_idx + 1).start
+    } else {
+        cache.rope.len()
+    };
+
+    // Whitespace dropped at a wrap occupies the gap between this line and the next. If the whole gap is whitespace,
+    // its last character owns the trailing blank area; otherwise the last whitespace character on the line itself
+    // does. With no trailing whitespace, the following character boundary owns that area.
+    let trailing_whitespace = trailing_whitespace_offset(cache, &line_range, next_offset);
+    let trailing_offset     = trailing_whitespace.unwrap_or(next_offset);
+
+    // Cache the probes because the first and trailing carets can also be visited by the binary search. Use the same
+    // origin as the caller so that an exact caret position compares equal without a translate/back round-trip.
+    let mut caret_positions = HashMap::new();
+    let mut caret_x = |offset: usize| -> Option<f32> {
+        if let Some(x) = caret_positions.get(&offset) {
+            return Some(*x);
+        }
+
+        let measurement = measure(cache, offset..offset, (origin_x, 0.0)).into_iter().next()?;
+        let x           = measurement.bounds().origin().0 as f32;
+        caret_positions.insert(offset, x);
+        Some(x)
+    };
+
+    let first_x = caret_x(first_offset)?;
+    let trailing_x = match trailing_whitespace {
+        Some(offset)  => caret_x(offset)?,
+        None          => origin_x + line.width,
+    };
+
+    // Blank space before the first caret belongs to the first character. Blank space from the trailing caret onwards
+    // belongs to the trailing whitespace character or the following boundary. These checks also handle empty lines.
+    if x < first_x - x_tolerance(x, first_x) {
+        return Some(first_offset);
+    }
+    if x >= trailing_x - x_tolerance(x, trailing_x) {
+        return Some(trailing_offset);
+    }
+
+    let boundaries = character_boundaries(&cache.rope, line_range);
+    if boundaries.is_empty() {
+        return Some(first_offset);
+    }
+
+    // Find the last caret whose x is less than or equal to the hit position. Using <= gives exact ties to the
+    // character on the right, and also chooses the rightmost of any zero-width characters at the same position.
+    let mut low  = 0;
+    let mut high = boundaries.len();
+
+    while low < high {
+        let mid     = low + (high - low) / 2;
+        let mid_x   = caret_x(boundaries[mid])?;
+
+        if mid_x <= x + x_tolerance(mid_x, x) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+
+    if low == 0 {
+        Some(first_offset)
+    } else {
+        Some(boundaries[low - 1])
+    }
+}
+
+///
+/// Tolerance for comparing caret x coordinates that may have been rounded differently during translation
+///
+fn x_tolerance(a: f32, b: f32) -> f32 {
+    f32::EPSILON * a.abs().max(b.abs()).max(1.0) * 4.0
+}
+
+///
+/// Returns the UTF-8 character boundaries in a cell range
+///
+fn character_boundaries(rope: &RichText, range: Range<usize>) -> Vec<usize> {
+    let mut boundaries   = vec![];
+    let mut pos          = range.start;
+
+    while pos < range.end {
+        boundaries.push(pos);
+
+        let next = char_end_after(rope, pos);
+        if next <= pos {
+            break;
+        }
+        pos = next.min(range.end);
+    }
+
+    boundaries
+}
+
+///
+/// Finds the whitespace character that owns the trailing blank area of a line
+///
+fn trailing_whitespace_offset(
+    cache:          &RichTextLayoutCache,
+    line_range:     &Range<usize>,
+    next_offset:    usize,
+) -> Option<usize> {
+    // A wrapped line can be followed by whitespace that was dropped and therefore appears in no line's cell range
+    if next_offset > line_range.end {
+        if let Some(offset) = whitespace_run_last(&cache.rope, line_range.end..next_offset) {
+            return Some(offset);
+        }
+    }
+
+    last_whitespace_character(&cache.rope, line_range.clone())
+}
+
+///
+/// Returns the last character in a range if every character in the range is whitespace
+///
+fn whitespace_run_last(rope: &RichText, range: Range<usize>) -> Option<usize> {
+    let mut pos  = range.start;
+    let mut last = None;
+
+    while pos < range.end {
+        let end = char_end_after(rope, pos);
+        if end <= pos || end > range.end || !is_whitespace_character(rope, pos..end) {
+            return None;
+        }
+
+        last = Some(pos);
+        pos  = end;
+    }
+
+    last
+}
+
+///
+/// Returns the final character in a range if that character is whitespace
+///
+fn last_whitespace_character(rope: &RichText, range: Range<usize>) -> Option<usize> {
+    if range.start >= range.end {
+        return None;
+    }
+
+    let mut start = range.end - 1;
+    while start > range.start && is_continuation_byte(rope, start) {
+        start -= 1;
+    }
+
+    let end = char_end_after(rope, start);
+    if end == range.end && is_whitespace_character(rope, start..end) {
+        Some(start)
+    } else {
+        None
+    }
+}
+
+///
+/// Returns true if a cell range contains exactly one whitespace character
+///
+fn is_whitespace_character(rope: &RichText, range: Range<usize>) -> bool {
+    let cells = rope.read_cells(range).copied().collect::<Vec<u8>>();
+    let Ok(text) = std::str::from_utf8(&cells) else {
+        return false;
+    };
+
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None)   => ch.is_whitespace(),
+        _                  => false,
+    }
 }
 
 ///

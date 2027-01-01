@@ -536,26 +536,31 @@ impl RichTextLayoutCache {
     }
 
     ///
-    /// Given text laid out at the specified origin point (indicating the top-left coordinates of the text), finds the 
-    /// offset of the character under the specified point
+    /// Given text laid out at the specified origin point (the top-left coordinates of the text), finds the UTF-8 cell
+    /// offset of the character boundary under the specified point
     ///
-    /// Can be used to position the caret for editing, or picking a range to select. Returns 'None' if the point is
-    /// fully outside the text. There's a 64px 'gutter' surrounding the laid-out text that counts as whitespace within
-    /// the text (so empty documents have a large box that represents character 0, and it's possible to find a character
-    /// for coordinates just outside the bounds of the text)
+    /// Can be used to position the caret for editing, or picking a range to select. The result can be `rope.len()` when
+    /// the point is at or past the final character. Returns `None` outside the layout bounds expanded by 64 coordinate
+    /// units on every side. Points in the vertical gutter use the nearest line, and an empty document returns 0 anywhere
+    /// inside its gutter.
     ///
     /// Characters are considered to begin at the point 'measure' would place the caret for that character and end at
     /// the point where it would put the next character, so ligatures like 'fi' might be split up according to how they'd
     /// be arranged as separate glyphs when a point is within the middle of them. This also ensures that this picks a
-    /// consistent block when being used to define selections.
+    /// consistent block when being used to define selections. Exact horizontal ties prefer the character on the right.
     ///
-    /// Each character is considered to occupy the full height of the line that it's on (which matters for lines that use
-    /// several fonts of different sizes). The ends of lines are interesting too: the whitespace character (generally either
-    /// a newline or a space) will occupy the whole of the whitespace at the end of the line. Similarly, the whitespace at 
-    /// the start of the line is all considered to be the first character.
+    /// Each character occupies the full height of its line, including the line gap; exact vertical ties prefer the line
+    /// below. Blank area at the start of a line belongs to its first character. Blank area at the end belongs to the last
+    /// whitespace character on the line (only the last character if there are several), or to the following character
+    /// boundary if the line does not end in whitespace. This includes whitespace dropped by wrapping. A document with a
+    /// trailing newline has an additional empty line for these rules.
     ///
     pub fn find_at_position(&self, origin: UiPoint, position: UiPoint) -> Option<usize> {
-        todo!()
+        find_at_position(
+            self,
+            (origin.0 as f32, origin.1 as f32),
+            (position.0 as f32, position.1 as f32),
+        )
     }
 
     ///
