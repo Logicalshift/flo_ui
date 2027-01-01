@@ -222,23 +222,6 @@ impl RichTextLayoutCache {
     }
 
     ///
-    /// Measures where a character range appears in the laid out text
-    ///
-    /// Supplying a 0-length range will provide where a specific character appears (for example, to generate a caret).
-    /// If the range spans several lines, then multiple measurements will be returned for each line. If the range spans
-    /// several styles, extra measurements will be returned where things like the baseline differ (but otherwise the
-    /// measurements will be merged into single blocks)
-    ///
-    /// Ranges are UTF-8 cell offsets into the rope and are clamped to its bounds. The `origin` is the top-left corner
-    /// of the laid out text. Returned rectangles use the usual `UiRect` convention: their origin is the bottom-left
-    /// corner and their height extends upwards. A caret is represented by a zero-width rectangle.
-    ///
-    pub fn measure(&self, character_range: Range<usize>, origin: UiPoint) -> impl Iterator<Item=RichTextMeasurement> {
-        let origin = (origin.0 as f32, origin.1 as f32);
-        measure(self, character_range, origin).into_iter()
-    }
-
-    ///
     /// Finds the first line that could be affected by a change starting at the given position, and the position
     /// in the rope to re-layout from
     ///
@@ -533,6 +516,46 @@ impl RichTextLayoutCache {
 
         // Restore the namespace and fill colour that were active before the text was drawn
         drawing.push(Draw::PopState);
+    }
+
+    ///
+    /// Measures where a character range appears in the laid out text
+    ///
+    /// Supplying a 0-length range will provide where a specific character appears (for example, to generate a caret).
+    /// If the range spans several lines, then multiple measurements will be returned for each line. If the range spans
+    /// several styles, extra measurements will be returned where things like the baseline differ (but otherwise the
+    /// measurements will be merged into single blocks)
+    ///
+    /// Ranges are UTF-8 cell offsets into the rope and are clamped to its bounds. The `origin` is the top-left corner
+    /// of the laid out text. Returned rectangles use the usual `UiRect` convention: their origin is the bottom-left
+    /// corner and their height extends upwards. A caret is represented by a zero-width rectangle.
+    ///
+    pub fn measure(&self, character_range: Range<usize>, origin: UiPoint) -> impl Iterator<Item=RichTextMeasurement> {
+        let origin = (origin.0 as f32, origin.1 as f32);
+        measure(self, character_range, origin).into_iter()
+    }
+
+    ///
+    /// Given text laid out at the specified origin point (indicating the top-left coordinates of the text), finds the 
+    /// offset of the character under the specified point
+    ///
+    /// Can be used to position the caret for editing, or picking a range to select. Returns 'None' if the point is
+    /// fully outside the text. There's a 64px 'gutter' surrounding the laid-out text that counts as whitespace within
+    /// the text (so empty documents have a large box that represents character 0, and it's possible to find a character
+    /// for coordinates just outside the bounds of the text)
+    ///
+    /// Characters are considered to begin at the point 'measure' would place the caret for that character and end at
+    /// the point where it would put the next character, so ligatures like 'fi' might be split up according to how they'd
+    /// be arranged as separate glyphs when a point is within the middle of them. This also ensures that this picks a
+    /// consistent block when being used to define selections.
+    ///
+    /// Each character is considered to occupy the full height of the line that it's on (which matters for lines that use
+    /// several fonts of different sizes). The ends of lines are interesting too: the whitespace character (generally either
+    /// a newline or a space) will occupy the whole of the whitespace at the end of the line. Similarly, the whitespace at 
+    /// the start of the line is all considered to be the first character.
+    ///
+    pub fn find_at_position(&self, origin: UiPoint, position: UiPoint) -> Option<usize> {
+        todo!()
     }
 
     ///
