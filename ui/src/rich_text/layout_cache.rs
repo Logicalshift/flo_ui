@@ -2,8 +2,9 @@ use super::font_cache::*;
 use super::font_claims::*;
 use super::layout_engine::*;
 use super::layout_lines::*;
+use super::measurement::*;
 use super::rope_cells::*;
-use super::suffix_reuse::SuffixReuse;
+use super::suffix_reuse::*;
 
 use crate::messages::{RichText, RichTextAttribute, UiRect};
 
@@ -11,6 +12,7 @@ use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeAction, RopeMut};
 
 use std::mem;
+use std::ops::{Range};
 use std::sync::*;
 
 ///
@@ -47,7 +49,7 @@ pub struct RichTextLayoutCache {
     max_width: f32,
 
     /// The em size that the text is laid out at (used when re-laying out after a `RopeAction`)
-    em_size: f32,
+    pub(super) em_size: f32,
 }
 
 impl RichTextLayoutCache {
@@ -217,6 +219,22 @@ impl RichTextLayoutCache {
                 self.layout(&rope, max_width, em_size);
             },
         }
+    }
+
+    ///
+    /// Measures where a character range appears in the laid out text
+    ///
+    /// Supplying a 0-length range will provide where a specific character appears (for example, to generate a caret).
+    /// If the range spans several lines, then multiple measurements will be returned for each line. If the range spans
+    /// several styles, extra measurements will be returned where things like the baseline differ (but otherwise the
+    /// measurements will be merged into single blocks)
+    ///
+    /// Ranges are UTF-8 cell offsets into the rope and are clamped to its bounds. The `origin` is the top-left corner
+    /// of the laid out text. Returned rectangles use the usual `UiRect` convention: their origin is the bottom-left
+    /// corner and their height extends upwards. A caret is represented by a zero-width rectangle.
+    ///
+    pub fn measure(&self, character_range: Range<usize>, origin: (f32, f32)) -> impl Iterator<Item=RichTextMeasurement> {
+        measure(self, character_range, origin).into_iter()
     }
 
     ///
