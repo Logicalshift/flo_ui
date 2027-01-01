@@ -78,6 +78,34 @@ fn test_measure_caret_and_selection_on_one_line() {
 }
 
 #[test]
+fn test_measure_uses_metric_overrides_without_including_line_padding() {
+    let mut cache = test_layout_cache();
+    let mut rope  = test_rope("Hello");
+    let mut attr  = lato_attribute((0.0, 0.0, 0.0, 1.0));
+
+    attr.padding = std::sync::Arc::new(RichTextPadding {
+        ascender:   Some(30.0),
+        descender:  Some(-10.0),
+        top:        4.0,
+        bottom:     6.0,
+        first_line: 8.0,
+        last_line:  9.0,
+    });
+    rope.set_attributes(0..rope.len(), attr);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    let selection = measure(&cache, 0..rope.len());
+    let baseline  = 100.0 + cache.lines[0].top() + cache.lines[0].baseline;
+    assert_eq!(selection.len(), 1);
+    assert_near(selection[0].baseline_y(), baseline);
+    assert_near(selection[0].ascender_y(), baseline + 30.0);
+    assert_near(selection[0].descender_y(), baseline - 10.0);
+
+    // Padding changes the line box and baseline, but is not part of the text's own ascender/descender metrics.
+    assert_near(selection[0].bounds().size().1 as f32, 40.0);
+}
+
+#[test]
 fn test_measure_merges_style_changes_with_the_same_metrics() {
     let mut cache = test_layout_cache();
     let mut rope = test_rope("Hello world");

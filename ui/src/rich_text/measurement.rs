@@ -842,11 +842,7 @@ fn measure_line(
             continue;
         };
 
-        let (ascent, descent) = font
-            .face()
-            .font_metrics(em_size)
-            .map(|metrics| (metrics.ascender, metrics.descender))
-            .unwrap_or((em_size * 0.8, em_size * -0.2));
+        let (ascent, descent, _) = text_metrics(&font, attr, em_size);
 
         let cells = cache
             .rope
@@ -1060,14 +1056,16 @@ fn metrics_at(
         let (attr, _) = cache.rope.read_attributes(attr_pos);
 
         if let Some(font) = fonts.font(&attr.font) {
-            let metrics = font
-                .face()
-                .font_metrics(em_size)
-                .map(|metrics| (metrics.ascender, metrics.descender))
-                .unwrap_or((em_size * 0.8, em_size * -0.2));
+            let (ascent, descent, _) = text_metrics(&font, &attr, em_size);
             fonts.release(&font);
-            return metrics;
+            return (ascent, descent);
         }
+
+        // An explicit override still provides useful metrics when the font itself is unavailable.
+        return (
+            attr.padding.ascender.unwrap_or(em_size * 0.8),
+            attr.padding.descender.unwrap_or(em_size * -0.2),
+        );
     }
 
     (em_size * 0.8, em_size * -0.2)

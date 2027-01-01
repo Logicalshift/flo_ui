@@ -9,6 +9,24 @@ use std::ops::{Range};
 use std::sync::*;
 
 ///
+/// Returns the vertical metrics for text with the given attributes
+///
+/// The ascender and descender can be overridden independently of the font's metrics. Padding is not included here:
+/// it contributes to the line box, rather than changing the metrics of the text itself.
+///
+pub(super) fn text_metrics(font: &LoadedFont, attr: &RichTextAttribute, em_size: f32) -> (f32, f32, f32) {
+    let (ascent, descent, line_gap) = font.face().font_metrics(em_size)
+        .map(|metrics| (metrics.ascender, metrics.descender, metrics.line_gap))
+        .unwrap_or((em_size * 0.8, em_size * -0.2, 0.0));
+
+    (
+        attr.padding.ascender.unwrap_or(ascent),
+        attr.padding.descender.unwrap_or(descent),
+        line_gap,
+    )
+}
+
+///
 /// A run of text within a laid out line: a sequence of glyphs that are drawn with the same font and colour
 ///
 /// Runs are stored compactly (40 bytes plus their glyphs), as heavily formatted text can have a run for every word.
@@ -113,6 +131,11 @@ pub(super) struct RichTextLayoutLine {
     /// The range of cells in the rope that this line covers
     pub(super) range: Range<usize>,
 
+    /// Whether this is the first line in its paragraph (as opposed to a continuation of a soft-wrapped line)
+    ///
+    /// This is stored so that incremental layout only reuses a line when its first-line padding still applies.
+    pub(super) paragraph_start: bool,
+
     /// The y position of the baseline for this line, relative to the top of this line (ie, `-ascent`)
     pub(super) baseline: f32,
 
@@ -122,7 +145,7 @@ pub(super) struct RichTextLayoutLine {
     /// The right edge of this line's content before text alignment is applied
     pub(super) content_width: f32,
 
-    /// The height of this line (including the line gap)
+    /// The height of this line (including padding and the line gap)
     pub(super) height: f32,
 
     /// The total height of all of the lines up to and including this one, from the top of the layout
@@ -161,17 +184,23 @@ pub(super) struct LineLayoutState {
     /// The y position of the baseline of this line, relative to the top of this line
     baseline: f32,
 
-    /// The ascent of the tallest font on this line
+    /// The greatest distance from the baseline to the top of any run, including its padding
     ascent: f32,
 
-    /// The descent of the deepest font on this line (negative)
+    /// The greatest distance from the baseline to the bottom of any run, including its padding (negative)
     descent: f32,
+
+    /// The deepest bottom extent when this is the last line of its paragraph (including `last_line` padding)
+    paragraph_end_descent: f32,
 
     /// The line gap of the fonts on this line
     line_gap: f32,
 
     /// The text alignment in effect for this line (determined by the attributes at the start of the line)
     alignment: TextAlignment,
+
+    /// Whether this is the first line of a paragraph
+    paragraph_start: bool,
 
     /// The range of cells in the rope that this line covers
     cell_range: Option<Range<usize>>,
@@ -191,42 +220,61 @@ impl LineLayoutState {
     /// Creates a new, empty line state
     ///
     pub(super) fn new() -> Self {
+        Self::new_at(true)
+    }
+
+    ///
+    /// Creates a new, empty line state, specifying whether it starts a paragraph
+    ///
+    pub(super) fn new_at(paragraph_start: bool) -> Self {
         Self {
-            baseline:       0.0,
-            ascent:         0.0,
-            descent:        0.0,
-            line_gap:       0.0,
-            alignment:      TextAlignment::Left,
-            cell_range:     None,
-            x_pos:          0.0,
-            runs:           vec![],
-            has_content:    false,
+            baseline:               0.0,
+            ascent:                 0.0,
+            descent:                0.0,
+            paragraph_end_descent:  0.0,
+            line_gap:               0.0,
+            alignment:              TextAlignment::Left,
+            paragraph_start:        paragraph_start,
+            cell_range:             None,
+            x_pos:                  0.0,
+            runs:                   vec![],
+            has_content:            false,
         }
     }
 
     ///
-    /// Resets this line state to start a new line
+    /// Resets this line state to start a new line, specifying whether that line starts a new paragraph
     ///
-    pub(super) fn reset(&mut self) {
-        self.baseline       = 0.0;
-        self.ascent         = 0.0;
-        self.descent        = 0.0;
-        self.line_gap       = 0.0;
-        self.alignment      = TextAlignment::Left;
-        self.cell_range     = None;
-        self.x_pos          = 0.0;
+    pub(super) fn reset(&mut self, paragraph_start: bool) {
+        self.baseline               = 0.0;
+        self.ascent                 = 0.0;
+        self.descent                = 0.0;
+        self.paragraph_end_descent  = 0.0;
+        self.line_gap               = 0.0;
+        self.alignment              = TextAlignment::Left;
+        self.paragraph_start        = paragraph_start;
+        self.cell_range             = None;
+        self.x_pos                  = 0.0;
         self.runs.clear();
-        self.has_content    = false;
+        self.has_content            = false;
     }
 
     ///
-    /// The height of this line (including the line gap)
+    /// Returns whether this line is the first line of its paragraph
+    ///
+    pub(super) fn paragraph_start(&self) -> bool {
+        self.paragraph_start
+    }
+
+    ///
+    /// The height of this line (including padding and the line gap)
     ///
     /// Empty lines use the em size as their height.
     ///
-    pub(super) fn height(&self, em_size: f32) -> f32 {
+    pub(super) fn height(&self, em_size: f32, paragraph_end: bool) -> f32 {
         if self.has_content {
-            self.ascent - self.descent + self.line_gap
+            let descent = if paragraph_end { self.paragraph_end_descent } else { self.descent };
+            self.ascent - descent + self.line_gap
         } else {
             em_size
         }
@@ -255,27 +303,34 @@ impl LineLayoutState {
         let color     = &attr.color;
         let alignment = attr.line_layout.text_alignment;
 
-        // Determine the metrics for this font (falling back to estimates based on the em size if the font doesn't provide them)
-        let (ascent, descent, line_gap) = font.face().font_metrics(em_size)
-            .map(|metrics| (metrics.ascender, metrics.descender, metrics.line_gap))
-            .unwrap_or((em_size * 0.8, em_size * -0.2, 0.0));
+        // Determine the metrics for this run. Padding belongs to the line box, so it is combined with each run's
+        // metrics before finding the extents of the line as a whole (rather than applied to the final line extents,
+        // which would give the wrong result when adjacent runs have different fonts and padding).
+        let (text_ascent, text_descent, line_gap) = text_metrics(font, attr, em_size);
+        let padding             = &attr.padding;
+        let first_line_padding  = if self.paragraph_start { padding.first_line } else { 0.0 };
+        let ascent              = text_ascent + padding.top + first_line_padding;
+        let descent             = text_descent - padding.bottom;
+        let end_descent         = descent - padding.last_line;
 
         if !self.has_content {
             // This is the first text on the line
-            self.ascent      = ascent;
-            self.descent     = descent;
-            self.line_gap    = line_gap;
-            self.alignment   = alignment;
+            self.ascent                 = ascent;
+            self.descent                = descent;
+            self.paragraph_end_descent  = end_descent;
+            self.line_gap               = line_gap;
+            self.alignment              = alignment;
         } else {
             // Use the tallest ascent and the deepest descent on the line for its metrics
-            self.ascent      = self.ascent.max(ascent);
-            self.descent     = self.descent.min(descent);
-            self.line_gap    = self.line_gap.max(line_gap);
+            self.ascent                 = self.ascent.max(ascent);
+            self.descent                = self.descent.min(descent);
+            self.paragraph_end_descent  = self.paragraph_end_descent.min(end_descent);
+            self.line_gap               = self.line_gap.max(line_gap);
         }
 
-        // The baseline is stored relative to the top of the line, so it moves down whenever a taller font
-        // increases the line's ascent. The glyphs are stored relative to the baseline, so the glyphs that are
-        // already on the line stay on the baseline and don't need to be rewritten when this happens.
+        // The baseline is stored relative to the top of the line, so it moves down whenever a taller font or
+        // extra top padding increases the line's ascent. The glyphs are stored relative to the baseline, so the
+        // glyphs that are already on the line stay on the baseline and don't need to be rewritten when this happens.
         self.baseline = -self.ascent;
 
         // Record the cells that this line covers
@@ -306,7 +361,9 @@ impl LineLayoutState {
     ///
     /// Finishes this line, applying the text alignment and producing the stored layout for it
     ///
-    pub(super) fn finish(&mut self, max_width: f32, em_size: f32) -> RichTextLayoutLine {
+    /// `paragraph_end` controls whether `last_line` padding is included in the line's bottom extent.
+    ///
+    pub(super) fn finish(&mut self, max_width: f32, em_size: f32, paragraph_end: bool) -> RichTextLayoutLine {
         // Apply the text alignment by shifting all of the glyphs on the line
         let offset = match self.alignment {
             TextAlignment::Left     => 0.0,
@@ -339,10 +396,11 @@ impl LineLayoutState {
 
         RichTextLayoutLine {
             range:                 self.cell_range.take().unwrap_or(0..0),
+            paragraph_start:       self.paragraph_start,
             baseline:              self.baseline,
             width:                 width,
             content_width:         self.x_pos,
-            height:                self.height(em_size),
+            height:                self.height(em_size, paragraph_end),
             height_so_far:         0.0,
             displays_soft_hyphen:  false,
             runs:                  runs,

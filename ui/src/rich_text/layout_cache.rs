@@ -104,7 +104,7 @@ impl RichTextLayoutCache {
 
         // Finish the last line (if there's anything to show)
         if line.has_content || !lines.is_empty() {
-            lines.push(line.finish(max_width, em_size));
+            lines.push(line.finish(max_width, em_size, true));
         }
 
         // Claim the fonts used by the new layout, then release the ones claimed by the previous layout (in this order so
@@ -290,7 +290,10 @@ impl RichTextLayoutCache {
         let mut old_suffix: Vec<RichTextLayoutLine> = self.lines.split_off(start_line);
         let old_suffix_width = old_suffix.iter().map(|line| line.width).fold(0.0, f32::max);
 
-        let mut line        = LineLayoutState::new();
+        // A partial re-layout can begin in the middle of a paragraph. Recover whether this line starts a paragraph
+        // from the preceding cell so that `first_line` padding is applied correctly.
+        let paragraph_start = pos == 0 || read_rope_byte(&self.rope, pos - 1) == b'\n';
+        let mut line        = LineLayoutState::new_at(paragraph_start);
 
         // Re-lay out the affected part of the rope, stopping early if we reach a point where the old layout can
         // be re-used
@@ -322,7 +325,7 @@ impl RichTextLayoutCache {
         } else {
             // Finish the last line (if there's anything to show)
             if line.has_content || !self.lines.is_empty() {
-                self.lines.push(line.finish(self.max_width, self.em_size));
+                self.lines.push(line.finish(self.max_width, self.em_size, true));
             }
 
             // Everything from the start line was replaced

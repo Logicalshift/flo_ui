@@ -135,7 +135,7 @@ fn test_vertical_offsets_are_kept_when_runs_merge() {
     line.x_pos += 10.0;
     line.add_glyphs(&[glyph(5, 0.0)], None, &font, &attr, 4..5, 18.0);
 
-    let line = line.finish(1000.0, 18.0);
+    let line = line.finish(1000.0, 18.0, true);
 
     assert_eq!(line.runs.len(), 1);
     let run = &line.runs[0];

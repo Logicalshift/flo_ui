@@ -167,7 +167,7 @@ fn layout_midword(
     while start < last {
         // A split can converge with an old line in the middle of a word as well as at a token boundary
         if let Some(reuse) = reuse.as_mut() {
-            if let Some(reuse_index) = reuse.find(cell_offset + boundaries[start]) {
+            if let Some(reuse_index) = reuse.find(cell_offset + boundaries[start], line.paragraph_start()) {
                 return Some(reuse_index);
             }
         }
@@ -188,8 +188,8 @@ fn layout_midword(
         start       = end;
 
         if start < last {
-            lines.push(line.finish(max_width, em_size));
-            line.reset();
+            lines.push(line.finish(max_width, em_size, false));
+            line.reset(false);
         }
     }
 
@@ -223,7 +223,7 @@ fn layout_soft_hyphenation(
         // A soft-hyphen break can converge with an old line in the middle of a word
         if !line.has_content {
             if let Some(reuse) = reuse.as_mut() {
-                if let Some(reuse_index) = reuse.find(remaining_offset) {
+                if let Some(reuse_index) = reuse.find(remaining_offset, line.paragraph_start()) {
                     return Some(reuse_index);
                 }
             }
@@ -263,10 +263,10 @@ fn layout_soft_hyphenation(
             );
             line.x_pos += width;
 
-            let mut finished = line.finish(max_width, em_size);
+            let mut finished = line.finish(max_width, em_size, false);
             finished.displays_soft_hyphen = true;
             lines.push(finished);
-            line.reset();
+            line.reset(false);
 
             start += soft_end;
             continue;
@@ -274,8 +274,8 @@ fn layout_soft_hyphenation(
 
         // No soft hyphen fits on the current line. First give the whole remainder a chance to fit on an empty line.
         if line.has_content {
-            lines.push(line.finish(max_width, em_size));
-            line.reset();
+            lines.push(line.finish(max_width, em_size, false));
+            line.reset(false);
             continue;
         }
 
@@ -423,7 +423,7 @@ fn layout_text_run(
         // If this token starts a new line, check whether the old layout can be re-used from this point
         if !line.has_content {
             if let Some(reuse) = reuse.as_mut() {
-                if let Some(reuse_index) = reuse.find(cell_offset + token_range.start) {
+                if let Some(reuse_index) = reuse.find(cell_offset + token_range.start, line.paragraph_start()) {
                     return Some(reuse_index);
                 }
             }
@@ -434,9 +434,10 @@ fn layout_text_run(
                 // The newline is part of the current line (it's what terminates it)
                 line.extend_cell_range(cell_range);
 
-                // Finish this line and start a new one
-                lines.push(line.finish(max_width, em_size));
-                line.reset();
+                // Finish this paragraph and start a new one. A newline ends a paragraph, whereas wrapping only
+                // starts a continuation line within the same paragraph.
+                lines.push(line.finish(max_width, em_size, true));
+                line.reset(true);
             },
 
             TextTokenKind::Space | TextTokenKind::Word => {
@@ -455,8 +456,8 @@ fn layout_text_run(
                 // Wrap to a new line if the token doesn't fit on the current one. `None` only allows explicit
                 // newlines to end a line.
                 if attr.word_wrapping != WordWrapping::None && line.has_content && line.x_pos + width > max_width {
-                    lines.push(line.finish(max_width, em_size));
-                    line.reset();
+                    lines.push(line.finish(max_width, em_size, false));
+                    line.reset(false);
 
                     // Don't start a line with whitespace: drop the space that caused the wrap
                     if kind == TextTokenKind::Space {

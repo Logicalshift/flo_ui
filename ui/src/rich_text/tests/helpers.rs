@@ -146,6 +146,7 @@ pub(super) fn assert_layouts_match(actual: &RichTextLayoutCache, expected: &Rich
 
     for (actual, expected) in actual.lines.iter().zip(expected.lines.iter()) {
         assert_eq!(actual.range, expected.range, "{}", context);
+        assert_eq!(actual.paragraph_start, expected.paragraph_start, "{}", context);
         assert_eq!(actual.baseline, expected.baseline, "{}", context);
         assert_eq!(actual.width, expected.width, "{}", context);
         assert_eq!(actual.content_width, expected.content_width, "{}", context);

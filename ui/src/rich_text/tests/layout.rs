@@ -297,6 +297,116 @@ fn test_soft_hyphenation_falls_back_to_midword() {
 }
 
 #[test]
+fn test_padding_and_metric_overrides() {
+    let mut cache = test_layout_cache();
+    let mut rope  = test_rope("Hello");
+    let mut attr  = lato_attribute((0.0, 0.0, 0.0, 1.0));
+
+    attr.padding = std::sync::Arc::new(RichTextPadding {
+        ascender:   Some(30.0),
+        descender:  Some(-10.0),
+        top:        4.0,
+        bottom:     6.0,
+        first_line: 8.0,
+        last_line:  9.0,
+    });
+    rope.set_attributes(0..rope.len(), attr);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // A single-line paragraph is both its first and last line. The baseline moves down by the ascender and all
+    // top padding, while the height also includes the descender and all bottom padding.
+    let face    = CanvasFontFace::from_slice(include_bytes!("../../../test_data/Lato-Regular.ttf"));
+    let metrics = face.font_metrics(18.0).unwrap();
+    let line    = &cache.lines[0];
+
+    assert!((line.baseline + 42.0).abs() < 0.001);
+    assert!((line.height - (67.0 + metrics.line_gap)).abs() < 0.001);
+    assert_eq!(cache.size().1 as f32, line.height);
+}
+
+#[test]
+fn test_padding_combines_each_runs_metrics_before_finding_line_extents() {
+    let mut cache = test_layout_cache();
+    let mut rope  = test_rope("ab");
+    let mut first = lato_attribute((0.0, 0.0, 0.0, 1.0));
+    let mut last  = lato_attribute((0.0, 0.0, 0.0, 1.0));
+
+    first.padding = std::sync::Arc::new(RichTextPadding {
+        ascender:   Some(10.0),
+        descender:  Some(-20.0),
+        top:        1.0,
+        bottom:     2.0,
+        first_line: 3.0,
+        last_line:  4.0,
+    });
+    last.padding = std::sync::Arc::new(RichTextPadding {
+        ascender:   Some(30.0),
+        descender:  Some(-5.0),
+        top:        6.0,
+        bottom:     7.0,
+        first_line: 8.0,
+        last_line:  9.0,
+    });
+
+    rope.set_attributes(0..1, first);
+    rope.set_attributes(1..2, last);
+    cache.layout(&rope, 1000.0, 18.0);
+
+    // The first run has the deepest bottom extent (-20 - 2 - 4 = -26), and the second has the greatest top
+    // extent (30 + 6 + 8 = 44). In particular, the largest `last_line` value must not be applied to whichever
+    // run happens to have the deepest regular descender.
+    let face    = CanvasFontFace::from_slice(include_bytes!("../../../test_data/Lato-Regular.ttf"));
+    let metrics = face.font_metrics(18.0).unwrap();
+    let line    = &cache.lines[0];
+
+    assert!((line.baseline + 44.0).abs() < 0.001);
+    assert!((line.height - (70.0 + metrics.line_gap)).abs() < 0.001);
+}
+
+#[test]
+fn test_first_and_last_line_padding_follow_paragraphs_not_wrapped_lines() {
+    let mut cache = test_layout_cache();
+    let mut rope  = test_rope("aa aa\nbb bb");
+    let mut attr  = lato_attribute((0.0, 0.0, 0.0, 1.0));
+
+    attr.padding = std::sync::Arc::new(RichTextPadding {
+        top:        2.0,
+        bottom:     3.0,
+        first_line: 5.0,
+        last_line:  7.0,
+        ..Default::default()
+    });
+    rope.set_attributes(0..rope.len(), attr);
+
+    // Each paragraph wraps once, giving a first line, a last line, and then another first/last pair.
+    let max_width = lato_text_width("aa aa", 18.0) - 0.01;
+    cache.layout(&rope, max_width, 18.0);
+    assert_eq!(cache.lines.len(), 4);
+
+    let face    = CanvasFontFace::from_slice(include_bytes!("../../../test_data/Lato-Regular.ttf"));
+    let metrics = face.font_metrics(18.0).unwrap();
+    let base_height = metrics.ascender - metrics.descender + metrics.line_gap;
+
+    for (index, line) in cache.lines.iter().enumerate() {
+        let first = index % 2 == 0;
+        let expected_height = if first {
+            base_height + 2.0 + 5.0 + 3.0
+        } else {
+            base_height + 2.0 + 3.0 + 7.0
+        };
+        let expected_baseline = if first {
+            -(metrics.ascender + 2.0 + 5.0)
+        } else {
+            -(metrics.ascender + 2.0)
+        };
+
+        assert_eq!(line.paragraph_start, first, "line {index}");
+        assert!((line.height - expected_height).abs() < 0.001, "line {index}");
+        assert!((line.baseline - expected_baseline).abs() < 0.001, "line {index}");
+    }
+}
+
+#[test]
 fn test_newlines() {
     let mut cache = test_layout_cache();
 

@@ -643,6 +643,73 @@ fn test_apply_action_batch_reuses_unchanged_suffix() {
 }
 
 #[test]
+fn test_apply_action_rechecks_paragraph_start_before_reusing_padded_lines() {
+    let mut attr = lato_attribute((0.0, 0.0, 0.0, 1.0));
+    attr.padding = std::sync::Arc::new(RichTextPadding {
+        top:        2.0,
+        bottom:     3.0,
+        first_line: 11.0,
+        last_line:  7.0,
+        ..Default::default()
+    });
+
+    let mut rope = test_rope("AA\nBB\nCC");
+    rope.set_attributes(0..rope.len(), attr);
+
+    let max_width = lato_text_width("AA", 18.0) + 1.0;
+    let mut cache = test_layout_cache();
+    cache.layout(&rope, max_width, 18.0);
+    assert_eq!(cache.lines.len(), 3);
+
+    // Turn both paragraph breaks into spaces. With this narrow width, CC still starts at cell 6 on a new line,
+    // so its old layout is a suffix-reuse candidate. It is now a continuation line, however, and must not keep
+    // the first-line padding from its old paragraph.
+    let actions = vec![
+        RopeAction::Replace(2..3, b" ".to_vec()),
+        RopeAction::Replace(5..6, b" ".to_vec()),
+    ];
+    cache.apply_action(actions.clone());
+    for action in actions {
+        rope.edit(action);
+    }
+
+    let mut full = test_layout_cache();
+    full.layout(&rope, max_width, 18.0);
+    assert_layouts_match(&cache, &full, "paragraph start changes at a reusable suffix");
+    assert!(!cache.lines[2].paragraph_start);
+}
+
+#[test]
+fn test_apply_action_padding_matches_full_relayout_from_inside_a_paragraph() {
+    let mut attr = lato_attribute((0.0, 0.0, 0.0, 1.0));
+    attr.padding = std::sync::Arc::new(RichTextPadding {
+        top:        2.0,
+        bottom:     3.0,
+        first_line: 11.0,
+        last_line:  7.0,
+        ..Default::default()
+    });
+
+    let mut rope = test_rope("aa aa aa aa");
+    rope.set_attributes(0..rope.len(), attr);
+
+    let max_width = lato_text_width("aa aa", 18.0) - 0.01;
+    let mut cache = test_layout_cache();
+    cache.layout(&rope, max_width, 18.0);
+    assert!(cache.lines.len() >= 3);
+
+    // Editing the final word starts partial layout on the preceding continuation line. It must recover that this
+    // is not a paragraph start, and adding a word must also move the last-line padding to the new final line.
+    let action = RopeAction::Replace(8..11, b" bb cc".to_vec());
+    cache.apply_action(std::iter::once(action.clone()));
+    rope.edit(action);
+
+    let mut full = test_layout_cache();
+    full.layout(&rope, max_width, 18.0);
+    assert_layouts_match(&cache, &full, "padding after an edit inside a paragraph");
+}
+
+#[test]
 fn test_apply_action_random_batch_matches_full_relayout() {
     // Build batches of random edits (whose ranges are in the coordinates of the rope after the preceding edits in
     // the batch) and check that applying the batch in one call matches a full re-layout. This exercises the
