@@ -1,6 +1,6 @@
 use super::helpers::*;
 
-use crate::messages::{LineLayout, RichTextAttribute};
+use flo_ui_messages::rich_text::*;
 use crate::rich_text::*;
 
 use flo_draw::canvas::*;

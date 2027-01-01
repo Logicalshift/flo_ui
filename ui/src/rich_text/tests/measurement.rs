@@ -1,8 +1,8 @@
 use super::helpers::*;
-
-use crate::messages::{RichText, UiPoint};
 use crate::rich_text::*;
 
+use flo_ui_messages::rich_text::*;
+use flo_ui_messages::shapes::*;
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};
 
@@ -202,6 +202,30 @@ fn test_measure_wrapped_lines() {
     for (index, measurement) in selection.iter().enumerate() {
         assert_near(measurement.baseline_y(), 100.0 + baselines[index]);
         assert!(measurement.bounds().size().0 > 0.0);
+    }
+}
+
+#[test]
+fn test_measure_midword_wrapped_lines() {
+    let mut cache = test_layout_cache();
+    let rope      = wrapping_rope("abcdefghijklmnopqrst", WordWrapping::Midword);
+    cache.layout(&rope, 50.0, 18.0);
+    assert!(cache.lines.len() > 1);
+
+    let baselines = absolute_baselines(&cache);
+    for (index, line) in cache.lines.iter().enumerate() {
+        // Each fragment can be measured independently even though it is only part of the original word token
+        let selection = measure(&cache, line.range.clone());
+        assert_eq!(selection.len(), 1);
+        assert_near(selection[0].bounds().origin().0 as f32, 10.0);
+        assert_near(selection[0].bounds().size().0 as f32, line.content_width);
+        assert_near(selection[0].baseline_y(), 100.0 + baselines[index]);
+
+        // A caret at a shared intra-word boundary belongs to the line below and starts at its left edge
+        let caret = measure(&cache, line.range.start..line.range.start);
+        assert_eq!(caret.len(), 1);
+        assert_near(caret[0].bounds().origin().0 as f32, 10.0);
+        assert_near(caret[0].baseline_y(), 100.0 + baselines[index]);
     }
 }
 

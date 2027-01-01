@@ -1,6 +1,6 @@
-use crate::messages::{LineLayout, RichText, RichTextAttribute};
 use crate::rich_text::*;
 
+use flo_ui_messages::rich_text::*;
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};
 
@@ -35,6 +35,18 @@ pub(super) fn lato_attribute(color: (f32, f32, f32, f32)) -> RichTextAttribute {
         line_layout:    Arc::new(LineLayout::default()),
         ..Default::default()
     }
+}
+
+///
+/// Creates a rope containing the given text with a particular word-wrapping mode
+///
+pub(super) fn wrapping_rope(text: &str, word_wrapping: WordWrapping) -> RichText {
+    let mut rope = test_rope(text);
+    let mut attr = lato_attribute((0.0, 0.0, 0.0, 1.0));
+    attr.word_wrapping = word_wrapping;
+    rope.set_attributes(0..rope.len(), attr);
+
+    rope
 }
 
 ///

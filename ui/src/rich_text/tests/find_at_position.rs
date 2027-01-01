@@ -1,6 +1,7 @@
 use super::helpers::*;
 
-use crate::messages::{RichText, UiPoint};
+use flo_ui_messages::rich_text::*;
+use flo_ui_messages::shapes::*;
 use crate::rich_text::*;
 
 use flo_draw::canvas::*;
@@ -115,6 +116,21 @@ fn test_find_long_token_fallback() {
 
     let claims_after = cache.fonts.lock().unwrap().claim_count(font_id);
     assert_eq!(claims_after, claims_before);
+}
+
+#[test]
+fn test_find_characters_in_midword_wrapped_lines() {
+    let mut cache = test_layout_cache();
+    let rope      = wrapping_rope("abcdefghijklmnopqrst", WordWrapping::Midword);
+    cache.layout(&rope, 50.0, 18.0);
+    assert!(cache.lines.len() > 1);
+
+    for (line_idx, line) in cache.lines.iter().enumerate() {
+        for offset in line.range.clone() {
+            let x = caret_x(&cache, offset);
+            assert_eq!(find_on_line(&cache, line_idx, x), Some(offset), "line {line_idx}, offset {offset}");
+        }
+    }
 }
 
 #[test]

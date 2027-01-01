@@ -1,8 +1,8 @@
 use super::helpers::*;
-
-use crate::messages::{RichText, UiPoint, UiRect, UiSize};
 use crate::rich_text::RichTextLayoutCache;
 
+use flo_ui_messages::rich_text::*;
+use flo_ui_messages::shapes::*;
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};
 
@@ -69,6 +69,91 @@ fn test_wrapping() {
         .map(|line| line.range.clone())
         .fold(0..0, |acc, range| acc.start.min(range.start)..acc.end.max(range.end));
     assert_eq!(covered, 0..rope.len());
+}
+
+#[test]
+fn test_wrapping_none() {
+    let mut cache = test_layout_cache();
+    let rope      = wrapping_rope("Hello world", WordWrapping::None);
+
+    cache.layout(&rope, 50.0, 18.0);
+
+    // Without word wrapping, only an explicit newline can end a line
+    assert_eq!(cache.lines.len(), 1);
+    assert_eq!(cache.lines[0].range, 0..rope.len());
+    assert!(cache.lines[0].content_width > 50.0);
+
+    let mut cache = test_layout_cache();
+    let rope      = wrapping_rope("Hello\nworld", WordWrapping::None);
+    cache.layout(&rope, 50.0, 18.0);
+
+    assert_eq!(cache.lines.len(), 2);
+    assert_eq!(cache.lines[0].range, 0..6);
+    assert_eq!(cache.lines[1].range, 6..11);
+}
+
+#[test]
+fn test_wrapping_midword_splits_an_oversized_word() {
+    let mut cache = test_layout_cache();
+    let text      = "abcdefghijklmnopqrst";
+    let rope      = wrapping_rope(text, WordWrapping::Midword);
+
+    cache.layout(&rope, 50.0, 18.0);
+
+    assert!(cache.lines.len() > 1);
+    assert_eq!(cache.lines.first().unwrap().range.start, 0);
+    assert_eq!(cache.lines.last().unwrap().range.end, text.len());
+
+    for (index, line) in cache.lines.iter().enumerate() {
+        assert!(line.content_width <= 50.0, "line {index} is too wide: {}", line.content_width);
+        assert!(line.range.start < line.range.end);
+        assert!(text.is_char_boundary(line.range.start));
+        assert!(text.is_char_boundary(line.range.end));
+
+        if index > 0 {
+            assert_eq!(cache.lines[index - 1].range.end, line.range.start);
+        }
+    }
+
+    // ASCII characters in this string each produce one glyph, and splitting must not duplicate or drop any
+    let glyph_count = cache.lines.iter().flat_map(|line| line.runs.iter()).map(|run| run.glyphs.len()).sum::<usize>();
+    assert_eq!(glyph_count, text.len());
+}
+
+#[test]
+fn test_wrapping_midword_keeps_a_word_that_fits_on_the_next_line_whole() {
+    let mut cache = test_layout_cache();
+    let rope      = wrapping_rope("aa aaaa", WordWrapping::Midword);
+
+    // The second word fits within 40 units but not in the space remaining after 'aa '.
+    cache.layout(&rope, 40.0, 18.0);
+
+    assert_eq!(cache.lines.len(), 2);
+    assert_eq!(cache.lines[0].range, 0..3);
+    assert_eq!(cache.lines[1].range, 3..7);
+    assert_eq!(cache.lines[1].runs.len(), 1);
+    assert_eq!(cache.lines[1].runs[0].glyphs.len(), 4);
+}
+
+#[test]
+fn test_wrapping_midword_splits_at_utf8_boundaries() {
+    let mut cache = test_layout_cache();
+    let text      = "éééééé";
+    let rope      = wrapping_rope(text, WordWrapping::Midword);
+
+    cache.layout(&rope, 25.0, 18.0);
+
+    assert!(cache.lines.len() > 1);
+    assert_eq!(cache.lines.first().unwrap().range.start, 0);
+    assert_eq!(cache.lines.last().unwrap().range.end, text.len());
+
+    for (index, line) in cache.lines.iter().enumerate() {
+        assert!(text.is_char_boundary(line.range.start));
+        assert!(text.is_char_boundary(line.range.end));
+        if index > 0 {
+            assert_eq!(cache.lines[index - 1].range.end, line.range.start);
+        }
+    }
 }
 
 #[test]

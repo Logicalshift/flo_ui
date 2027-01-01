@@ -1,6 +1,7 @@
 use super::helpers::*;
 
-use crate::messages::{RichText, UiPoint, UiRect, UiSize};
+use flo_ui_messages::rich_text::*;
+use flo_ui_messages::shapes::*;
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeMut};

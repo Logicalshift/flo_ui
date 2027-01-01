@@ -4,7 +4,7 @@ use super::rope_cells::*;
 use super::suffix_reuse::SuffixReuse;
 use super::text_tokenizer::*;
 
-use crate::messages::RichText;
+use flo_ui_messages::rich_text::*;
 
 use flo_draw::canvas::*;
 use flo_rope::Rope;
@@ -131,7 +131,7 @@ pub(super) fn layout_range(
             // Lay out the text, wrapping it into lines as necessary (stopping if the rest of the old layout can be
             // re-used from this point)
             let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
-            if let Some(reuse_index) = layout_text_run(line, lines, &font, &attr.color, attr.line_layout.text_alignment, &text, pos, em_size, max_width, reuse_ref) {
+            if let Some(reuse_index) = layout_text_run(line, lines, &font, &attr.color, attr.line_layout.text_alignment, attr.word_wrapping, &text, pos, em_size, max_width, reuse_ref) {
                 return Some(reuse_index);
             }
 
@@ -141,6 +141,118 @@ pub(super) fn layout_range(
     }
 
     None
+}
+
+///
+/// Lays out a word that is too wide for an empty line, splitting it between lines at UTF-8 character boundaries
+///
+/// The line is empty when this is called. Each fragment is shaped independently, which keeps its glyphs and cell
+/// range consistent when measurement subsequently reads just that fragment from the rope.
+///
+fn layout_midword(
+    line:           &mut LineLayoutState,
+    lines:          &mut Vec<RichTextLayoutLine>,
+    font:           &LoadedFont,
+    color:          &Arc<Color>,
+    alignment:      TextAlignment,
+    text:           &str,
+    cell_offset:    usize,
+    em_size:        f32,
+    max_width:      f32,
+    mut reuse:      Option<&mut SuffixReuse>,
+) -> Option<usize> {
+    // Byte offsets at every character boundary, including both ends of the word
+    let boundaries = text.char_indices().map(|(offset, _)| offset).chain(std::iter::once(text.len())).collect::<Vec<_>>();
+    let last       = boundaries.len() - 1;
+    let mut start  = 0;
+
+    while start < last {
+        // A split can converge with an old line in the middle of a word as well as at a token boundary
+        if let Some(reuse) = reuse.as_mut() {
+            if let Some(reuse_index) = reuse.find(cell_offset + boundaries[start]) {
+                return Some(reuse_index);
+            }
+        }
+
+        let end     = midword_fit_end(font, text, &boundaries, start, em_size, max_width);
+        let shaped  = layout_token(font, &text[boundaries[start]..boundaries[end]], em_size);
+        let width   = shaped.width();
+
+        line.add_glyphs(
+            shaped.glyphs(),
+            shaped.y_offsets(),
+            font,
+            color,
+            alignment,
+            (cell_offset + boundaries[start])..(cell_offset + boundaries[end]),
+            em_size,
+        );
+        line.x_pos += width;
+        start       = end;
+
+        if start < last {
+            lines.push(line.finish(max_width, em_size));
+            line.reset();
+        }
+    }
+
+    None
+}
+
+///
+/// Finds the end of the longest prefix of a word that fits in the available width
+///
+/// `start` and the returned value are indices into `boundaries`, rather than byte offsets. At least one character is
+/// returned so that even a character wider than `max_width` makes progress. An exponential search avoids shaping
+/// prefixes containing the whole remaining word when only a few characters fit on each line, and a binary search
+/// then finds the exact boundary.
+///
+fn midword_fit_end(
+    font:       &LoadedFont,
+    text:       &str,
+    boundaries: &[usize],
+    start:      usize,
+    em_size:    f32,
+    max_width:  f32,
+) -> usize {
+    let last = boundaries.len() - 1;
+    let mut best = start;
+    let mut step = 1;
+
+    // Find a prefix that doesn't fit, bracketed by the best fitting prefix found so far
+    let overflow = loop {
+        let candidate = start.saturating_add(step).min(last);
+        let width     = layout_token(font, &text[boundaries[start]..boundaries[candidate]], em_size).width();
+
+        if width <= max_width {
+            best = candidate;
+            if candidate == last {
+                return last;
+            }
+            step = step.saturating_mul(2);
+        } else {
+            break candidate;
+        }
+    };
+
+    // Find the last fitting boundary before the overflow. If even one character doesn't fit, `best` remains
+    // `start`, and the fallback below returns that one character to guarantee progress.
+    let mut low  = best + 1;
+    let mut high = overflow;
+
+    while low < high {
+        let mid   = (low + high) / 2;
+        let width = layout_token(font, &text[boundaries[start]..boundaries[mid]], em_size).width();
+
+        if width <= max_width {
+            best = mid;
+            low  = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+
+    if best == start { start + 1 } else { best }
 }
 
 ///
@@ -170,6 +282,7 @@ fn layout_text_run(
     font:           &LoadedFont,
     color:          &Arc<Color>,
     alignment:      TextAlignment,
+    word_wrapping:  WordWrapping,
     text:           &str,
     cell_offset:    usize,
     em_size:        f32,
@@ -204,8 +317,9 @@ fn layout_text_run(
                 let shaped = layout_token(font, token_text, em_size);
                 let width  = shaped.width();
 
-                // Wrap to a new line if the token doesn't fit on the current one
-                if line.has_content && line.x_pos + width > max_width {
+                // Wrap to a new line if the token doesn't fit on the current one. `None` only allows explicit
+                // newlines to end a line.
+                if word_wrapping != WordWrapping::None && line.has_content && line.x_pos + width > max_width {
                     lines.push(line.finish(max_width, em_size));
                     line.reset();
 
@@ -215,9 +329,18 @@ fn layout_text_run(
                     }
                 }
 
-                // Add the glyphs to the line
-                line.add_glyphs(shaped.glyphs(), shaped.y_offsets(), font, color, alignment, cell_range, em_size);
-                line.x_pos += width;
+                if kind == TextTokenKind::Word && word_wrapping == WordWrapping::Midword && line.x_pos + width > max_width {
+                    // The word still doesn't fit on an empty line, so split it at character boundaries. Words that
+                    // fit on the next line are kept whole, just as they are with `Whitespace` wrapping.
+                    let reuse_ref = reuse.as_mut().map(|reuse| &mut **reuse);
+                    if let Some(reuse_index) = layout_midword(line, lines, font, color, alignment, token_text, cell_offset + token_range.start, em_size, max_width, reuse_ref) {
+                        return Some(reuse_index);
+                    }
+                } else {
+                    // Add the glyphs to the line
+                    line.add_glyphs(shaped.glyphs(), shaped.y_offsets(), font, color, alignment, cell_range, em_size);
+                    line.x_pos += width;
+                }
             },
         }
     }

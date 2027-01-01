@@ -1,5 +1,7 @@
 use super::helpers::*;
 
+use flo_ui_messages::rich_text::*;
+
 use flo_rope::{Rope, RopeAction, RopeMut};
 
 #[test]
@@ -42,6 +44,67 @@ fn test_apply_action_set_attributes() {
     // The text should now be drawn in two runs (one for each colour)
     assert_eq!(cache.lines.len(), 1);
     assert_eq!(cache.lines[0].runs.len(), 2);
+}
+
+#[test]
+fn test_apply_action_updates_word_wrapping() {
+    let mut cache = test_layout_cache();
+    let mut rope  = wrapping_rope("abcdefghijklmnopqrst", WordWrapping::Whitespace);
+
+    cache.layout(&rope, 50.0, 18.0);
+    assert_eq!(cache.lines.len(), 1);
+
+    // Changing only the wrapping attribute must re-layout the affected text
+    let mut midword = lato_attribute((0.0, 0.0, 0.0, 1.0));
+    midword.word_wrapping = WordWrapping::Midword;
+    let action = RopeAction::SetAttributes(0..rope.len(), midword.clone());
+    cache.apply_action(std::iter::once(action.clone()));
+
+    assert!(cache.lines.len() > 1);
+    rope.edit(action);
+
+    let mut full = test_layout_cache();
+    full.layout(&rope, 50.0, 18.0);
+    assert_layouts_match(&cache, &full, "change from Whitespace to Midword");
+
+    // Switching to None must likewise remove all automatic wraps
+    let mut none = midword;
+    none.word_wrapping = WordWrapping::None;
+    let action = RopeAction::SetAttributes(0..rope.len(), none);
+    cache.apply_action(std::iter::once(action.clone()));
+
+    assert_eq!(cache.lines.len(), 1);
+    rope.edit(action);
+    full.layout(&rope, 50.0, 18.0);
+    assert_layouts_match(&cache, &full, "change from Midword to None");
+}
+
+#[test]
+fn test_apply_action_midword_matches_full_relayout() {
+    let mut cache = test_layout_cache();
+    let mut rope  = wrapping_rope("abcdefghijklmnopqrstuvwxyz\nABCDEFGHIJKLMNOPQRSTUVWXYZ\ntail", WordWrapping::Midword);
+    let mut full  = test_layout_cache();
+
+    cache.layout(&rope, 50.0, 18.0);
+    assert!(cache.lines.len() > 3);
+
+    // Keep the rope length constant so all of the ranges remain valid. Changing wide letters to narrow ones (and
+    // vice versa), whitespace and newlines exercises re-wrapping both within and after a split word.
+    let actions = vec![
+        RopeAction::Replace(2..8, b"WWWWWW".to_vec()),
+        RopeAction::Replace(10..16, b"iiiiii".to_vec()),
+        RopeAction::Replace(18..24, b"      ".to_vec()),
+        RopeAction::Replace(7..13, b"XYZ\nABC".to_vec()),
+        RopeAction::Replace(0..6, b"mmmmmm".to_vec()),
+    ];
+
+    for action in actions {
+        cache.apply_action(std::iter::once(action.clone()));
+        rope.edit(action.clone());
+        full.layout(&rope, 50.0, 18.0);
+
+        assert_layouts_match(&cache, &full, &format!("Midword action {:?}", action));
+    }
 }
 
 #[test]

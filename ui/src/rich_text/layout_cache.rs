@@ -6,7 +6,8 @@ use super::measurement::*;
 use super::rope_cells::*;
 use super::suffix_reuse::*;
 
-use crate::messages::{RichText, RichTextAttribute, UiPoint, UiRect, UiSize};
+use flo_ui_messages::rich_text::*;
+use flo_ui_messages::shapes::*;
 
 use flo_draw::canvas::*;
 use flo_rope::{Rope, RopeAction, RopeMut};

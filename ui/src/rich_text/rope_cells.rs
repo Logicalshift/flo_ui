@@ -1,4 +1,4 @@
-use crate::messages::RichText;
+use flo_ui_messages::rich_text::*;
 
 use flo_rope::Rope;
 
