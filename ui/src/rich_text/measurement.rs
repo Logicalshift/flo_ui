@@ -7,7 +7,6 @@ use super::text_tokenizer::*;
 use flo_rope::{Rope};
 use flo_ui_messages::prelude::*;
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 ///
@@ -184,9 +183,9 @@ const FIND_AT_POSITION_GUTTER: f32 = 64.0;
 ///
 /// Finds the character boundary at a position in a laid out rope
 ///
-/// The horizontal positions are obtained from `measure()` itself, so hit-testing and caret placement use exactly
-/// the same token boundaries and shaping. A binary search over the character boundaries avoids generating every
-/// prefix of every token (which would be quadratic for a long word).
+/// Horizontal positions use the same token boundaries and shaping as `measure()`. A binary search over the character
+/// boundaries avoids generating every prefix of every token (which would be quadratic for a long word), and a
+/// temporary token index avoids repeatedly walking the same prefix for each probe.
 ///
 pub(super) fn find_at_position(
     cache:      &RichTextLayoutCache,
@@ -242,42 +241,111 @@ fn find_in_line(cache: &RichTextLayoutCache, line_idx: usize, x: f32, origin_x: 
     let trailing_whitespace = trailing_whitespace_offset(cache, &line_range, next_offset);
     let trailing_offset     = trailing_whitespace.unwrap_or(next_offset);
 
-    // Cache the probes because the first and trailing carets can also be visited by the binary search. Use the same
-    // origin as the caller so that an exact caret position compares equal without a translate/back round-trip.
-    let mut caret_positions = HashMap::new();
-    let mut caret_x = |offset: usize| -> Option<f32> {
-        if let Some(x) = caret_positions.get(&offset) {
-            return Some(*x);
-        }
-
-        let measurement = measure(cache, offset..offset, (origin_x, 0.0)).into_iter().next()?;
-        let x           = measurement.bounds().origin().0 as f32;
-        caret_positions.insert(offset, x);
-        Some(x)
-    };
-
-    let first_x = caret_x(first_offset)?;
-    let trailing_x = match trailing_whitespace {
-        Some(offset)  => caret_x(offset)?,
-        None          => origin_x + line.width,
-    };
-
-    // Blank space before the first caret belongs to the first character. Blank space from the trailing caret onwards
-    // belongs to the trailing whitespace character or the following boundary. These checks also handle empty lines.
+    // Use the same origin as the caller so that an exact caret position compares equal without a translate/back
+    // round-trip. Blank space before the first caret belongs to the first character.
+    let first_x = measure_caret_x(cache, first_offset, origin_x)?;
     if x < first_x - x_tolerance(x, first_x) {
         return Some(first_offset);
     }
+
+    // A line without trailing whitespace already has its trailing position cached. Check it before the second caret
+    // so hits at the right edge remain immediate.
+    let known_trailing_x = match trailing_whitespace {
+        None                                    => Some(origin_x + line.width),
+        Some(offset) if offset == first_offset  => Some(first_x),
+        Some(_)                                 => None,
+    };
+    if let Some(trailing_x) = known_trailing_x {
+        if x >= trailing_x - x_tolerance(x, trailing_x) {
+            return Some(trailing_offset);
+        }
+    }
+
+    // Hits before the second caret don't need a search or a trailing measurement. Checking the second caret rather
+    // than just comparing with the first preserves right-biased tie breaking for zero-width characters.
+    if first_offset < line_range.end {
+        let second_offset = char_end_after(&cache.rope, first_offset).min(line_range.end);
+        let second_x = measure_caret_x(cache, second_offset, origin_x)?;
+        if x < second_x - x_tolerance(x, second_x) {
+            return Some(first_offset);
+        }
+    }
+
+    // Defer the trailing measurement until the early start-of-line cases have been handled. It is reused if the
+    // binary search visits the trailing caret again.
+    let trailing_x = match known_trailing_x {
+        Some(trailing_x)    => trailing_x,
+        None                => measure_caret_x(
+            cache,
+            trailing_whitespace.expect("an unknown trailing position has a whitespace offset"),
+            origin_x,
+        )?,
+    };
+
+    // Blank space from the trailing caret onwards belongs to the trailing whitespace character or the following
+    // boundary. These checks also handle empty lines.
     if x >= trailing_x - x_tolerance(x, trailing_x) {
         return Some(trailing_offset);
     }
 
-    let boundaries = character_boundaries(&cache.rope, line_range);
+    let cells       = cache.rope.read_cells(line_range.clone()).copied().collect::<Vec<u8>>();
+    let boundaries  = character_boundaries(&cells, line_range.start);
     if boundaries.is_empty() {
         return Some(first_offset);
     }
 
-    // Find the last caret whose x is less than or equal to the hit position. Using <= gives exact ties to the
-    // character on the right, and also chooses the rightmost of any zero-width characters at the same position.
+    // Indexing the line makes each binary-search probe independent of the length of the preceding text. If the line
+    // can't be indexed without changing measurement semantics, the original measurement-based search is the fallback.
+    if let Some(found) = find_in_indexed_line(
+        cache,
+        line_idx,
+        &line_range,
+        &cells,
+        first_offset,
+        trailing_whitespace,
+        first_x,
+        trailing_x,
+        &boundaries,
+        x,
+        origin_x,
+    ) {
+        return Some(found);
+    }
+
+    let mut caret_x = |offset: usize| -> Option<f32> {
+        if offset == first_offset {
+            Some(first_x)
+        } else if trailing_whitespace == Some(offset) {
+            Some(trailing_x)
+        } else {
+            measure_caret_x(cache, offset, origin_x)
+        }
+    };
+
+    find_character_boundary(&boundaries, first_offset, x, &mut caret_x)
+}
+
+///
+/// Measures just the x coordinate of a caret
+///
+fn measure_caret_x(cache: &RichTextLayoutCache, offset: usize, origin_x: f32) -> Option<f32> {
+    measure(cache, offset..offset, (origin_x, 0.0))
+        .into_iter()
+        .next()
+        .map(|measurement| measurement.bounds().origin().0 as f32)
+}
+
+///
+/// Finds the last character boundary whose caret is at or before the hit position
+///
+fn find_character_boundary(
+    boundaries:     &[usize],
+    first_offset:   usize,
+    x:              f32,
+    caret_x:        &mut impl FnMut(usize) -> Option<f32>,
+) -> Option<usize> {
+    // Using <= gives exact ties to the character on the right, and also chooses the rightmost of any zero-width
+    // characters at the same position.
     let mut low  = 0;
     let mut high = boundaries.len();
 
@@ -300,6 +368,223 @@ fn find_in_line(cache: &RichTextLayoutCache, line_idx: usize, x: f32, origin_x: 
 }
 
 ///
+/// A token whose position has been indexed for hit-testing
+///
+struct IndexedToken {
+    /// The cells covered by the token
+    range:      Range<usize>,
+
+    /// The token's unaligned starting pen position
+    start_x:    f32,
+
+    /// The font used to shape prefixes of this token
+    font_index: u32,
+}
+
+/// Long tokens gain little from an index (there are no preceding tokens to skip), and indexing them requires shaping
+/// the whole token before the search starts. The regular binary search avoids that extra work.
+const MAX_INDEXED_TOKEN_LEN: usize = 64;
+
+///
+/// Temporary per-line index used to avoid repeatedly walking the same prefix during a binary search
+///
+/// This is built afresh for each hit test, so it doesn't increase the size of the layout cache.
+///
+#[derive(Default)]
+struct LineMeasurementIndex {
+    tokens: Vec<IndexedToken>,
+    fonts:  Vec<LoadedFont>,
+}
+
+impl LineMeasurementIndex {
+    ///
+    /// Indexes a line, returning false if the regular measurement path should be used instead
+    ///
+    /// Invalid UTF-8 and missing fonts use the fallback because their lossy conversion and fallback positioning need
+    /// to remain exactly the same as `measure()`. Valid lines can share their font claims between all of their tokens.
+    ///
+    fn build(
+        &mut self,
+        cache:      &RichTextLayoutCache,
+        fonts:      &mut RichTextFontCache,
+        line_range: &Range<usize>,
+        cells:      &[u8],
+    ) -> bool {
+        let rope_len  = cache.rope.len();
+        let em_size   = cache.em_size;
+        let mut pos   = line_range.start;
+        let mut pen_x = 0.0;
+
+        while pos < line_range.end {
+            // Follow the same attribute and UTF-8 boundary rules as measure_line()
+            let (attr, extent) = cache.rope.read_attributes(pos);
+            let mut attribute_end = extent.end.max(pos + 1).min(rope_len).min(line_range.end);
+            let mut attr = attr;
+
+            if attribute_end < rope_len && is_continuation_byte(&cache.rope, attribute_end) {
+                let char_start = char_start_before(&cache.rope, attribute_end).max(pos);
+
+                if char_start > pos {
+                    attribute_end = char_start;
+                } else {
+                    attribute_end = char_end_after(&cache.rope, pos).min(line_range.end);
+                    attr = cache
+                        .rope
+                        .read_attributes(attribute_end.saturating_sub(1).max(pos))
+                        .0;
+                }
+            }
+
+            if attribute_end <= pos {
+                attribute_end = (pos + 1).min(line_range.end);
+            }
+
+            let Some(font) = fonts.font(&attr.font) else {
+                return false;
+            };
+
+            // Hold one temporary claim per distinct font rather than one per attribute range or token
+            let font_index = if let Some(index) = self.fonts.iter().position(|loaded| loaded.id() == font.id()) {
+                fonts.release(&font);
+                index as u32
+            } else {
+                let Ok(index) = u32::try_from(self.fonts.len()) else {
+                    fonts.release(&font);
+                    return false;
+                };
+                self.fonts.push(font);
+                index
+            };
+
+            let Some(cells) = cells.get((pos - line_range.start)..(attribute_end - line_range.start)) else {
+                return false;
+            };
+            let Ok(text) = std::str::from_utf8(cells) else {
+                return false;
+            };
+
+            for (token_range, kind) in tokenize(text) {
+                let token_text = &text[token_range.clone()];
+                if token_text.len() > MAX_INDEXED_TOKEN_LEN {
+                    return false;
+                }
+
+                let width = match kind {
+                    TextTokenKind::Newline => 0.0,
+                    TextTokenKind::Space | TextTokenKind::Word => {
+                        layout_token(&self.fonts[font_index as usize], token_text, em_size).width()
+                    }
+                };
+
+                self.tokens.push(IndexedToken {
+                    range:      (pos + token_range.start)..(pos + token_range.end),
+                    start_x:    pen_x,
+                    font_index: font_index,
+                });
+                pen_x = pen_x + width;
+            }
+
+            pos = attribute_end;
+        }
+
+        // Gaps need the fallback positioning from measure_line(). Wrapped whitespace is outside the line range, so a
+        // fully rendered valid line should have one contiguous sequence of tokens.
+        self.tokens.first().map_or(false, |token| token.range.start == line_range.start)
+            && self.tokens.last().map_or(false, |token| token.range.end == line_range.end)
+            && self.tokens.windows(2).all(|pair| pair[0].range.end == pair[1].range.start)
+    }
+
+    ///
+    /// Finds a caret's x position from the index, shaping only the prefix within its token
+    ///
+    fn caret_x(
+        &self,
+        cache:            &RichTextLayoutCache,
+        cells:            &[u8],
+        line_start:       usize,
+        offset:           usize,
+        origin_x:         f32,
+        alignment_offset: f32,
+    ) -> Option<f32> {
+        let token_index = self.tokens.partition_point(|token| token.range.start <= offset)
+            .saturating_sub(1);
+        let token = self.tokens.get(token_index)?;
+
+        if offset < token.range.start || offset >= token.range.end {
+            return None;
+        }
+
+        let prefix_width = if offset == token.range.start {
+            0.0
+        } else {
+            let cells = cells.get((token.range.start - line_start)..(offset - line_start))?;
+            let text = std::str::from_utf8(cells).ok()?;
+            layout_token(&self.fonts[token.font_index as usize], text, cache.em_size).width()
+        };
+
+        // Keep the same addition order as measure_line() and finish_line_measurements()
+        let measurement_x = token.start_x + prefix_width;
+        Some(origin_x + alignment_offset + measurement_x)
+    }
+
+    ///
+    /// Releases the temporary font claims
+    ///
+    fn release(self, fonts: &mut RichTextFontCache) {
+        for font in &self.fonts {
+            fonts.release(font);
+        }
+    }
+}
+
+///
+/// Searches a line using a temporary token index
+///
+fn find_in_indexed_line(
+    cache:              &RichTextLayoutCache,
+    line_idx:           usize,
+    line_range:         &Range<usize>,
+    cells:              &[u8],
+    first_offset:       usize,
+    trailing_whitespace: Option<usize>,
+    first_x:            f32,
+    trailing_x:         f32,
+    boundaries:         &[usize],
+    x:                  f32,
+    origin_x:           f32,
+) -> Option<usize> {
+    if cache.lines[line_idx].runs.is_empty() {
+        return None;
+    }
+
+    let Ok(mut fonts) = cache.fonts.lock() else {
+        return None;
+    };
+    let mut index = LineMeasurementIndex::default();
+
+    if !index.build(cache, &mut fonts, line_range, cells) {
+        index.release(&mut fonts);
+        return None;
+    }
+
+    let line = &cache.lines[line_idx];
+    let alignment_offset = line.width - line.content_width;
+    let mut caret_x = |offset: usize| -> Option<f32> {
+        if offset == first_offset {
+            Some(first_x)
+        } else if trailing_whitespace == Some(offset) {
+            Some(trailing_x)
+        } else {
+            index.caret_x(cache, cells, line_range.start, offset, origin_x, alignment_offset)
+        }
+    };
+
+    let result = find_character_boundary(boundaries, first_offset, x, &mut caret_x);
+    index.release(&mut fonts);
+    result
+}
+
+///
 /// Tolerance for comparing caret x coordinates that may have been rounded differently during translation
 ///
 fn x_tolerance(a: f32, b: f32) -> f32 {
@@ -309,18 +594,17 @@ fn x_tolerance(a: f32, b: f32) -> f32 {
 ///
 /// Returns the UTF-8 character boundaries in a cell range
 ///
-fn character_boundaries(rope: &RichText, range: Range<usize>) -> Vec<usize> {
-    let mut boundaries   = vec![];
-    let mut pos          = range.start;
+fn character_boundaries(cells: &[u8], line_start: usize) -> Vec<usize> {
+    let mut boundaries = Vec::with_capacity(cells.len());
+    let mut pos = 0;
 
-    while pos < range.end {
-        boundaries.push(pos);
+    while pos < cells.len() {
+        boundaries.push(line_start + pos);
+        pos += 1;
 
-        let next = char_end_after(rope, pos);
-        if next <= pos {
-            break;
+        while pos < cells.len() && cells[pos] & 0xC0 == 0x80 {
+            pos += 1;
         }
-        pos = next.min(range.end);
     }
 
     boundaries
@@ -498,10 +782,10 @@ fn measure_line(
         query.end.min(line_range.end)
     };
 
-    let mut pending = vec![];
-    let mut pos = line_range.start;
-    let mut pen_x = 0.0;
-    let mut previous_x = 0.0;
+    let mut pending     = vec![];
+    let mut pos         = line_range.start;
+    let mut pen_x       = 0.0;
+    let mut previous_x  = 0.0;
 
     while pos < measurement_end {
         // Follow the same attribute and UTF-8 boundary rules as layout_range(), so that the text shaped here has
@@ -548,9 +832,9 @@ fn measure_line(
         let text = String::from_utf8_lossy(&cells);
 
         for (token_range, kind) in tokenize(&text) {
-            let token_text = &text[token_range.clone()];
+            let token_text  = &text[token_range.clone()];
             let token_start = pos + token_range.start;
-            let token_end = pos + token_range.end;
+            let token_end   = pos + token_range.end;
             let token_query = token_query(query, token_start, token_end, line_range.end);
 
             match kind {
@@ -806,8 +1090,8 @@ fn finish_line_measurements(
         merged.push(measurement);
     }
 
-    let line_top = origin.1 + line.top();
-    let empty_line = line.runs.is_empty();
+    let line_top    = origin.1 + line.top();
+    let empty_line  = line.runs.is_empty();
 
     for measurement in merged {
         let x1 = origin.0 + alignment_offset + measurement.start_x;

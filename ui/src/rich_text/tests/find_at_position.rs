@@ -104,6 +104,37 @@ fn test_find_uses_measure_boundaries_within_ligatures() {
 }
 
 #[test]
+fn test_find_long_token_fallback() {
+    let cache = layout_text(&"abcdefghijklmnopqrstuvwxyz".repeat(8), 1000.0);
+    let font_id = cache.lines[0].runs[0].font;
+    let claims_before = cache.fonts.lock().unwrap().claim_count(font_id);
+
+    for offset in [0, 1, 17, 64, 127, 208] {
+        assert_eq!(find_on_line(&cache, 0, caret_x(&cache, offset)), Some(offset));
+    }
+
+    let claims_after = cache.fonts.lock().unwrap().claim_count(font_id);
+    assert_eq!(claims_after, claims_before);
+}
+
+#[test]
+fn test_find_zero_width_ties_prefer_the_right() {
+    let cache = layout_text("\u{300}a", 1000.0);
+    let x = caret_x(&cache, 0);
+    assert_near(x, caret_x(&cache, 2));
+    assert_eq!(find_on_line(&cache, 0, x), Some(2));
+
+    let cache = layout_text("a\u{301}b\u{200b}c", 1000.0);
+    let combining_x = caret_x(&cache, 1);
+    assert_near(combining_x, caret_x(&cache, 3));
+    assert_eq!(find_on_line(&cache, 0, combining_x), Some(3));
+
+    let zero_width_x = caret_x(&cache, 4);
+    assert_near(zero_width_x, caret_x(&cache, 7));
+    assert_eq!(find_on_line(&cache, 0, zero_width_x), Some(7));
+}
+
+#[test]
 fn test_find_empty_document_gutter() {
     let mut cache = test_layout_cache();
     cache.layout(&RichText::new(), 1000.0, 18.0);
@@ -114,6 +145,20 @@ fn test_find_empty_document_gutter() {
 
     for (x, y) in [(64.01, 0.0), (-64.01, 0.0), (0.0, 64.01), (0.0, -64.01)] {
         assert_eq!(find(&cache, x, y), None, "point ({x}, {y})");
+    }
+}
+
+#[test]
+fn test_find_malformed_utf8_stays_within_rope_bounds() {
+    let mut cache = test_layout_cache();
+    let mut rope = RichText::from(vec![0xf0, 0x9f, 0x92, b'a', 0xff, b'b']);
+    rope.set_attributes(0..rope.len(), lato_attribute((0.0, 0.0, 0.0, 1.0)));
+    cache.layout(&rope, 1000.0, 18.0);
+
+    for offset in 0..=rope.len() {
+        let x = caret_x(&cache, offset);
+        let found = find_on_line(&cache, 0, x);
+        assert!(found.map_or(true, |pos| pos <= rope.len()), "offset {offset}: {found:?}");
     }
 }
 
@@ -216,6 +261,19 @@ fn test_find_line_end_without_whitespace_uses_following_character() {
     assert_eq!(find_on_line(&cache, 0, cache.lines[0].width + 5.0), Some(2));
     assert_eq!(find_on_line(&cache, 0, cache.lines[0].width - 0.01), Some(1));
     assert_eq!(find_on_line(&cache, 1, caret_x(&cache, 2)), Some(2));
+}
+
+#[test]
+fn test_find_indexed_attribute_boundaries() {
+    let mut cache = test_layout_cache();
+    let mut rope  = test_rope("aaBB");
+    rope.set_attributes(0..2, lato_attribute((1.0, 0.0, 0.0, 1.0)));
+    rope.set_attributes(2..4, lato_attribute((0.0, 0.0, 1.0, 1.0)));
+    cache.layout(&rope, 1000.0, 18.0);
+
+    for offset in 0..=rope.len() {
+        assert_eq!(find_on_line(&cache, 0, caret_x(&cache, offset)), Some(offset));
+    }
 }
 
 #[test]
