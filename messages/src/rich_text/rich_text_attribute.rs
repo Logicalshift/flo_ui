@@ -24,6 +24,9 @@ pub struct RichTextAttribute {
 
     /// How word-wrapping should be performed
     pub word_wrapping: WordWrapping,
+
+    /// Padding that is applied to this text
+    pub padding: Arc<RichTextPadding>,
 }
 
 impl Default for RichTextAttribute {
@@ -36,6 +39,7 @@ impl Default for RichTextAttribute {
             color:          Arc::new(Color::Rgba(0.0, 0.0, 0.0, 1.0)),
             line_layout:    Arc::new(LineLayout::default()),
             word_wrapping:  WordWrapping::default(),
+            padding:        Arc::<RichTextPadding>::default(),
         }
     }
 }
@@ -62,5 +66,44 @@ pub enum WordWrapping {
 impl Default for WordWrapping {
     fn default() -> Self {
         Self::Whitespace
+    }
+}
+
+///
+/// Padding applied around a region of text in a word
+///
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct RichTextPadding {
+    /// The ascender of this text (measured from the baseline), overriding whatever is specified by the font (or None to use the font's value)
+    pub ascender: Option<f32>,
+
+    /// The descender of this text, overriding whatever is specified by the font (or None to use the font's value)
+    pub descender: Option<f32>,
+
+    /// Extra space to allow above this text
+    pub top: f32,
+
+    /// Extra space to allow below this text
+    pub bottom: f32,
+
+    /// If this text appears on the first line of a paragraph, it should should additionally have this much space above it
+    /// (ie, added to 'top')
+    pub first_line: f32,
+
+    /// If this text appears on the last line of a paragraph, it should additionally have this much space below it (ie,
+    /// added to 'bottom')
+    pub last_line: f32,
+}
+
+impl Default for RichTextPadding {
+    fn default() -> Self {
+        Self {
+            ascender:   None,
+            descender:  None,
+            top:        0.0,
+            bottom:     0.0,
+            first_line: 0.0,
+            last_line:  0.0,
+        }
     }
 }
